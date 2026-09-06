@@ -1,0 +1,584 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0F5C5C">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Safha — magazine text mode</title>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,600;0,6..72,700;1,6..72,400&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<style>
+:root{
+  --paper:#ffffff; --ink:#161616; --muted:#6b6b6b; --rule:#e6e2da; --accent:#0f5c5c; --chip:#f1efe9;
+  --serif:"Newsreader",Georgia,"Times New Roman",serif;
+  --sans:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  --fs:18px; --lh:1.62;
+}
+[data-theme="sepia"]{--paper:#f4ecd8;--ink:#3a2f22;--muted:#7a6a55;--rule:#e2d6bb;--chip:#ebe1c9;--accent:#7a3b1e}
+[data-theme="dark"]{--paper:#121212;--ink:#ececec;--muted:#9a9a9a;--rule:#2a2a2a;--chip:#1f1f1f;--accent:#7fd1c8}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--paper);color:var(--ink);font-family:var(--sans);-webkit-text-size-adjust:100%}
+body{padding-bottom:env(safe-area-inset-bottom)}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.screen{display:none;min-height:100vh}
+.screen.on{display:block}
+.top{position:sticky;top:0;z-index:5;background:var(--paper);border-bottom:1px solid var(--rule);padding:calc(10px + env(safe-area-inset-top)) 16px 10px;display:flex;align-items:center;gap:12px;min-height:52px}
+.top h1{font:600 22px/1 var(--serif);margin:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.top .sub{font-size:13px;color:var(--muted);margin-top:3px;font-family:var(--sans);font-weight:400}
+.icon{width:40px;height:40px;display:inline-flex;align-items:center;justify-content:center;border-radius:20px;flex:none}
+.icon:active{background:var(--chip)}
+.icon svg{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.wrap{padding:16px;max-width:680px;margin:0 auto}
+
+/* shelf */
+.brand{padding:36px 16px 20px;max-width:680px;margin:0 auto}
+.brand .word{font:700 44px/.95 var(--serif);letter-spacing:-.02em}
+.brand .word span{display:block;font:italic 400 22px/1.3 var(--serif);color:var(--muted);letter-spacing:0;margin-top:8px}
+.mag{display:flex;gap:14px;padding:14px 0;border-bottom:1px solid var(--rule);width:100%;text-align:left;align-items:center}
+.mag .cover{width:64px;height:84px;background:var(--chip);border-radius:3px;flex:none;object-fit:cover;overflow:hidden}
+.mag .cover img{width:100%;height:100%;object-fit:cover;display:block}
+.mag .t{font:600 19px/1.15 var(--serif);margin-bottom:4px}
+.mag .m{font-size:13px;color:var(--muted)}
+.mag .del{margin-left:auto;color:var(--muted)}
+.cta{display:flex;align-items:center;gap:12px;width:100%;padding:16px;border:1.5px dashed var(--rule);border-radius:10px;margin:8px 0 18px;font-size:16px;text-align:left}
+.cta b{color:var(--accent)}
+.empty{color:var(--muted);font-size:15px;line-height:1.5;padding:12px 0}
+
+/* sheet */
+.sheet{position:fixed;inset:0;background:rgba(0,0,0,.35);display:none;align-items:flex-end;z-index:20}
+.sheet.on{display:flex}
+.sheet .card{background:var(--paper);width:100%;border-radius:18px 18px 0 0;padding:20px 20px calc(20px + env(safe-area-inset-bottom));max-height:88vh;overflow:auto}
+.card h2{font:600 22px/1.15 var(--serif);margin:0 0 4px}
+.card p{margin:0 0 14px;color:var(--muted);font-size:14px;line-height:1.45}
+.row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 0;border-bottom:1px solid var(--rule);font-size:15px}
+.row:last-of-type{border-bottom:0}
+.row label{flex:1}
+.row small{display:block;color:var(--muted);font-size:12.5px;margin-top:2px}
+.row input[type=text],.row input[type=password],.row input[type=number],.row select{font:inherit;padding:8px 10px;border:1px solid var(--rule);border-radius:8px;background:var(--paper);color:var(--ink);width:150px}
+.row input[type=number]{width:70px}
+.switch{width:46px;height:26px;border-radius:13px;background:var(--rule);position:relative;flex:none;transition:background .15s}
+.switch::after{content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:10px;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.25);transition:transform .15s}
+.switch[aria-checked=true]{background:var(--accent)}
+.switch[aria-checked=true]::after{transform:translateX(20px)}
+.primary{display:block;width:100%;background:var(--accent);color:#fff;padding:14px;border-radius:10px;font-size:16px;font-weight:600;margin-top:16px}
+.primary:disabled{opacity:.5}
+.ghost{display:block;width:100%;padding:12px;border-radius:10px;font-size:15px;color:var(--muted);margin-top:6px}
+.prog{margin-top:14px}
+.prog .bar{height:6px;background:var(--rule);border-radius:3px;overflow:hidden}
+.prog .bar i{display:block;height:100%;background:var(--accent);width:0;transition:width .2s}
+.prog .txt{font-size:13px;color:var(--muted);margin-top:8px;font-variant-numeric:tabular-nums}
+
+/* toc */
+.art{display:flex;gap:14px;padding:14px 0;border-bottom:1px solid var(--rule);align-items:flex-start}
+.art .go{flex:1;text-align:left;min-width:0}
+.art .thumb{width:72px;height:72px;border-radius:4px;background:var(--chip);flex:none;object-fit:cover}
+.art .t{font:600 19px/1.15 var(--serif);margin-bottom:5px}
+.art .d{font:italic 400 15px/1.35 var(--serif);color:var(--muted);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.art .pg{font-size:12.5px;color:var(--muted);margin-top:6px;font-variant-numeric:tabular-nums}
+.art .pg .ai{color:var(--accent)}
+.art .mrg{color:var(--muted);width:36px;height:36px;display:flex;align-items:center;justify-content:center;border-radius:18px;flex:none}
+.art .mrg svg{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+
+/* reader */
+.reader{max-width:640px;margin:0 auto;padding:0 20px calc(90px + env(safe-area-inset-bottom));font-family:var(--serif);font-size:var(--fs);line-height:var(--lh)}
+.reader .lead{margin:0 -20px 22px;display:block;width:calc(100% + 40px);height:auto;background:var(--chip)}
+.reader h1{font:600 clamp(30px,8.6vw,42px)/1.04 var(--serif);letter-spacing:-.015em;margin:26px 0 14px}
+.reader .deck{font:italic 400 1.16em/1.4 var(--serif);color:var(--muted);margin:0 0 16px}
+.reader .by{font:500 13.5px/1.4 var(--sans);color:var(--muted);margin:0 0 4px}
+.reader .pages{font:400 12.5px/1.4 var(--sans);color:var(--muted);margin:0 0 22px;padding-bottom:16px;border-bottom:1px solid var(--rule)}
+.reader p{margin:0 0 1.1em;text-wrap:pretty;overflow-wrap:anywhere}
+.reader h2{font:600 1.24em/1.2 var(--serif);margin:1.8em 0 .6em}
+.reader blockquote{margin:1.6em 0;padding:0 0 0 16px;border-left:3px solid var(--accent);font:italic 400 1.14em/1.35 var(--serif)}
+.reader figure{margin:1.6em -20px}
+.reader figure img{width:100%;height:auto;display:block;background:var(--chip)}
+.reader figcaption{font:400 13px/1.45 var(--sans);color:var(--muted);padding:8px 20px 0}
+.reader .note{font:400 13px/1.5 var(--sans);color:var(--muted);background:var(--chip);padding:10px 12px;border-radius:8px;margin:0 0 20px}
+.bar{position:fixed;left:0;right:0;bottom:0;z-index:5;background:var(--paper);border-top:1px solid var(--rule);display:flex;justify-content:space-around;align-items:center;padding:6px 8px calc(6px + env(safe-area-inset-bottom))}
+.bar .icon{width:44px;height:44px}
+.bar .icon.act{color:var(--accent)}
+.bar .icon[disabled]{opacity:.3}
+.toast{position:fixed;left:50%;bottom:calc(84px + env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--ink);color:var(--paper);padding:10px 16px;border-radius:20px;font-size:14px;z-index:30;opacity:0;pointer-events:none;transition:opacity .2s;max-width:90vw}
+.toast.on{opacity:1}
+.aa{display:flex;gap:8px;align-items:center;margin:8px 0 6px}
+.aa button{flex:1;padding:10px;border:1px solid var(--rule);border-radius:8px;font-family:var(--serif)}
+.themes{display:flex;gap:8px}
+.themes button{flex:1;padding:12px;border-radius:8px;border:1px solid var(--rule);font-size:14px}
+.themes button.on{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+
+<!-- SHELF -->
+<section id="s-shelf" class="screen on">
+  <div class="brand">
+    <div class="word">Safha<span>Any PDF magazine, reflowed for the phone.</span></div>
+  </div>
+  <div class="wrap" style="padding-top:0">
+    <button class="cta" id="btnPick">
+      <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/><path d="M12 12v6M9 15h6"/></svg>
+      <span><b>Add a PDF magazine</b><br><span style="color:var(--muted);font-size:13.5px">Converted on your phone. Nothing is uploaded unless you turn on AI clean-up.</span></span>
+    </button>
+    <input type="file" id="file" accept="application/pdf,.pdf" hidden>
+    <div id="shelf"></div>
+    <button class="ghost" id="btnSettings">Settings</button>
+  </div>
+</section>
+
+<!-- TOC -->
+<section id="s-toc" class="screen">
+  <div class="top">
+    <button class="icon" id="tocBack" aria-label="Back to shelf"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button>
+    <h1 id="tocTitle">Magazine<div class="sub" id="tocSub"></div></h1>
+    <button class="icon" id="tocClean" aria-label="AI clean all articles"><svg viewBox="0 0 24 24"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 17l.7 2.3L22 20l-2.3.7L19 23l-.7-2.3L16 20l2.3-.7z"/></svg></button>
+  </div>
+  <div class="wrap" id="toc"></div>
+</section>
+
+<!-- READER -->
+<section id="s-read" class="screen">
+  <div class="top">
+    <button class="icon" id="readBack" aria-label="Back to contents"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button>
+    <h1 id="readMag" style="font-size:16px;font-family:var(--sans);font-weight:500;color:var(--muted)"></h1>
+  </div>
+  <article class="reader" id="reader"></article>
+  <nav class="bar">
+    <button class="icon" id="prevArt" aria-label="Previous article"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button>
+    <button class="icon" id="btnAa" aria-label="Text size and theme"><svg viewBox="0 0 24 24"><path d="M4 18L9.5 5l5.5 13M6 14h7"/><path d="M16 12h5M18.5 9.5v5"/></svg></button>
+    <button class="icon" id="btnOrig" aria-label="Toggle original / cleaned text"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h10M4 17h13"/></svg></button>
+    <button class="icon" id="btnClean" aria-label="AI clean this article"><svg viewBox="0 0 24 24"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 17l.7 2.3L22 20l-2.3.7L19 23l-.7-2.3L16 20l2.3-.7z"/></svg></button>
+    <button class="icon" id="nextArt" aria-label="Next article"><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>
+  </nav>
+</section>
+
+<!-- CONVERT SHEET -->
+<div class="sheet" id="shConv"><div class="card">
+  <h2 id="convName">Convert</h2>
+  <p id="convMeta">Reading the PDF…</p>
+  <div class="row"><label>Pages<small>Leave blank for all</small></label><input type="text" id="optPages" placeholder="e.g. 4-60" style="width:110px"></div>
+  <div class="row"><label>Keep pictures<small>Photos and illustrations are placed inline with the text</small></label><button class="switch" role="switch" aria-checked="true" id="optImg"></button></div>
+  <div class="row"><label>Smallest picture to keep<small>% of page area. Raise it to drop icons and logos</small></label><input type="number" id="optMinImg" value="3" min="1" max="40"></div>
+  <div class="row"><label>Attach captions<small>Small text under a picture becomes its caption</small></label><button class="switch" role="switch" aria-checked="true" id="optCap"></button></div>
+  <div class="row"><label>AI clean-up after convert<small id="aiNote">Sends each article's text to Gemini. Costs tokens.</small></label><button class="switch" role="switch" aria-checked="false" id="optAI"></button></div>
+  <div class="prog" id="prog" hidden><div class="bar"><i id="progBar"></i></div><div class="txt" id="progTxt"></div></div>
+  <button class="primary" id="btnConvert">Convert to text mode</button>
+  <button class="ghost" id="btnCancelConv">Cancel</button>
+</div></div>
+
+<!-- SETTINGS SHEET -->
+<div class="sheet" id="shSet"><div class="card">
+  <h2>Settings</h2>
+  <p>The Gemini key stays in this browser only.</p>
+  <div class="row"><label>Gemini API key</label><input type="password" id="setKey" placeholder="AIza…"></div>
+  <div class="row"><label>Gemini model</label><input type="text" id="setModel" placeholder="gemini-2.5-flash"></div>
+  <div class="row"><label>Max characters per AI call<small>Longer articles are cleaned in chunks</small></label><input type="number" id="setChunk" value="14000" min="4000" max="60000" step="1000"></div>
+  <button class="primary" id="btnSaveSet">Save</button>
+  <button class="ghost" id="btnCloseSet">Close</button>
+</div></div>
+
+<!-- Aa SHEET -->
+<div class="sheet" id="shAa"><div class="card">
+  <h2>Reading</h2>
+  <div class="aa">
+    <button id="fsDown" style="font-size:15px">A−</button>
+    <button id="fsUp" style="font-size:22px">A+</button>
+  </div>
+  <div class="themes" style="margin-top:10px">
+    <button data-t="light">Paper</button><button data-t="sepia">Sepia</button><button data-t="dark">Night</button>
+  </div>
+  <button class="ghost" id="btnCloseAa" style="margin-top:14px">Done</button>
+</div></div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+/* ---------- PWA manifest (single-file) ---------- */
+(function(){
+  function icon(sz){const c=document.createElement('canvas');c.width=c.height=sz;const x=c.getContext('2d');
+    x.fillStyle='#0F5C5C';x.fillRect(0,0,sz,sz);x.fillStyle='#fff';x.font=`600 ${sz*.62}px Georgia,serif`;x.textAlign='center';x.textBaseline='middle';x.fillText('S',sz/2,sz*.55);return c.toDataURL('image/png');}
+  const m={name:'Safha',short_name:'Safha',start_url:location.href.split('#')[0],scope:'./',display:'standalone',background_color:'#ffffff',theme_color:'#0F5C5C',
+    icons:[{src:icon(192),sizes:'192x192',type:'image/png'},{src:icon(512),sizes:'512x512',type:'image/png',purpose:'any maskable'}]};
+  const l=document.createElement('link');l.rel='manifest';l.href=URL.createObjectURL(new Blob([JSON.stringify(m)],{type:'application/manifest+json'}));document.head.appendChild(l);
+})();
+
+/* ---------- tiny helpers ---------- */
+const $=s=>document.querySelector(s);
+const el=(t,c,h)=>{const e=document.createElement(t);if(c)e.className=c;if(h!=null)e.innerHTML=h;return e;};
+const esc=s=>String(s).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+let toastT;function toast(m,ms=2200){const t=$('#toast');t.textContent=m;t.classList.add('on');clearTimeout(toastT);toastT=setTimeout(()=>t.classList.remove('on'),ms);}
+function show(id){document.querySelectorAll('.screen').forEach(s=>s.classList.toggle('on',s.id===id));window.scrollTo(0,0);}
+const LS={get:(k,d)=>{try{const v=localStorage.getItem(k);return v==null?d:JSON.parse(v);}catch{return d;}},set:(k,v)=>localStorage.setItem(k,JSON.stringify(v))};
+
+/* ---------- IndexedDB ---------- */
+const DB={db:null,
+  open(){return new Promise((res,rej)=>{const r=indexedDB.open('safha',1);
+    r.onupgradeneeded=e=>{const d=e.target.result;d.createObjectStore('meta',{keyPath:'id'});d.createObjectStore('mags',{keyPath:'id'});};
+    r.onsuccess=e=>{DB.db=e.target.result;res();};r.onerror=()=>rej(r.error);});},
+  tx(store,mode,fn){return new Promise((res,rej)=>{const t=DB.db.transaction(store,mode);const s=t.objectStore(store);const q=fn(s);t.oncomplete=()=>res(q&&q.result);t.onerror=()=>rej(t.error);});},
+  put:(store,v)=>DB.tx(store,'readwrite',s=>s.put(v)),
+  get:(store,k)=>DB.tx(store,'readonly',s=>s.get(k)),
+  all:store=>DB.tx(store,'readonly',s=>s.getAll()),
+  del:(store,k)=>DB.tx(store,'readwrite',s=>s.delete(k))
+};
+
+/* ---------- state ---------- */
+let mag=null, artIdx=0, showOrig=false, pendingFile=null, objURLs=[];
+const settings=()=>({key:LS.get('safha.gk',''),model:LS.get('safha.gm','')||'gemini-2.5-flash',chunk:LS.get('safha.chunk',14000)});
+document.documentElement.dataset.theme=LS.get('safha.theme','light');
+document.documentElement.style.setProperty('--fs',LS.get('safha.fs',18)+'px');
+
+/* =====================================================================
+   PDF → ARTICLES
+   ===================================================================== */
+pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+const LIG={'ﬁ':'fi','ﬂ':'fl','ﬀ':'ff','ﬃ':'ffi','ﬄ':'ffl','ﬅ':'st','ﬆ':'st','\u00ad':''};
+const fixText=s=>s.replace(/[ﬁﬂﬀﬃﬄﬅﬆ\u00ad]/g,c=>LIG[c]).replace(/\s+/g,' ').trim();
+
+function parsePages(spec,n){
+  if(!spec.trim())return [...Array(n)].map((_,i)=>i+1);
+  const out=new Set();spec.split(',').forEach(p=>{const m=p.trim().match(/^(\d+)(?:\s*-\s*(\d+))?$/);if(!m)return;const a=+m[1],b=m[2]?+m[2]:a;for(let i=Math.max(1,a);i<=Math.min(n,b);i++)out.add(i);});
+  return [...out].sort((a,b)=>a-b);
+}
+
+/* --- pass 1: raw lines + images per page --- */
+async function extractPage(page,pageNo,opt,bodyGuess){
+  const scale=Math.min(2,1500/page.getViewport({scale:1}).width);
+  const vp=page.getViewport({scale});
+  const W=vp.width,H=vp.height;
+  // text
+  const tc=await page.getTextContent();
+  const items=[];
+  for(const it of tc.items){
+    if(!it.str||!it.str.trim())continue;
+    const [a,b,c,d,e,f]=it.transform;
+    const size=Math.hypot(c,d)*scale;
+    if(size<3)continue;
+    const [x,y]=vp.convertToViewportPoint(e,f);
+    const st=tc.styles[it.fontName]||{};
+    const fn=(st.fontFamily||'')+' '+(it.fontName||'');
+    items.push({str:it.str,x,y,size,w:it.width*scale,bold:/bold|black|heavy|semibold|demi/i.test(fn),italic:/italic|oblique/i.test(fn)});
+  }
+  items.sort((p,q)=>p.y-q.y||p.x-q.x);
+  const lines=[];
+  for(const it of items){
+    let ln=null;
+    for(let i=lines.length-1;i>=0&&i>lines.length-12;i--){const L=lines[i];
+      if(Math.abs(L.y-it.y)<0.35*Math.max(L.size,it.size)&&Math.abs(it.size/L.size-1)<0.3&&it.x>=L.right-it.size*0.6&&it.x-L.right<it.size*2.5){ln=L;break;}}
+    if(ln){const gap=it.x-ln.right;ln.text+=(gap>ln.size*0.13&&!ln.text.endsWith(' ')?' ':'')+it.str;ln.right=Math.max(ln.right,it.x+it.w);ln.bold=ln.bold&&it.bold;ln.italic=ln.italic&&it.italic;}
+    else lines.push({text:it.str,x:it.x,right:it.x+it.w,y:it.y,size:it.size,top:it.y-it.size*0.8,bottom:it.y+it.size*0.22,bold:it.bold,italic:it.italic});
+  }
+  lines.forEach(l=>l.text=fixText(l.text));
+  const chars=lines.reduce((n,l)=>n+l.text.length,0);
+
+  // images: walk operator list with CTM tracking, then crop from a rendered page
+  const imgs=[];
+  if(opt.images){
+    const ops=await page.getOperatorList();const OPS=pdfjsLib.OPS,U=pdfjsLib.Util;
+    let ctm=[1,0,0,1,0,0];const stack=[];const boxes=[];
+    for(let i=0;i<ops.fnArray.length;i++){const fn=ops.fnArray[i],args=ops.argsArray[i];
+      if(fn===OPS.save)stack.push(ctm);
+      else if(fn===OPS.restore)ctm=stack.pop()||ctm;
+      else if(fn===OPS.transform)ctm=U.transform(ctm,args);
+      else if(fn===OPS.paintFormXObjectBegin){stack.push(ctm);if(args&&args[0])ctm=U.transform(ctm,args[0]);}
+      else if(fn===OPS.paintFormXObjectEnd)ctm=stack.pop()||ctm;
+      else if(fn===OPS.paintImageXObject||fn===OPS.paintJpegXObject||fn===OPS.paintInlineImageXObject||fn===OPS.paintImageXObjectRepeat||fn===OPS.paintImageMaskXObject){
+        const pts=[[0,0],[1,0],[0,1],[1,1]].map(p=>{const q=U.applyTransform(p,ctm);return vp.convertToViewportPoint(q[0],q[1]);});
+        const xs=pts.map(p=>p[0]),ys=pts.map(p=>p[1]);
+        const bx={l:Math.max(0,Math.min(...xs)),t:Math.max(0,Math.min(...ys)),r:Math.min(W,Math.max(...xs)),b:Math.min(H,Math.max(...ys))};
+        bx.w=bx.r-bx.l;bx.h=bx.b-bx.t;
+        if(bx.w<50||bx.h<50)continue;
+        const area=bx.w*bx.h/(W*H);
+        if(area<opt.minImg/100)continue;
+        if(area>0.92&&chars>400)continue; // full-bleed background under a text page
+        if(boxes.some(o=>iou(o,bx)>0.85))continue;
+        boxes.push(bx);
+      }
+    }
+    if(boxes.length){
+      const canvas=document.createElement('canvas');canvas.width=Math.round(W);canvas.height=Math.round(H);
+      await page.render({canvasContext:canvas.getContext('2d'),viewport:vp}).promise;
+      for(const bx of boxes){
+        const k=Math.min(1,1200/Math.max(bx.w,bx.h));const c=document.createElement('canvas');c.width=Math.round(bx.w*k);c.height=Math.round(bx.h*k);
+        c.getContext('2d').drawImage(canvas,bx.l,bx.t,bx.w,bx.h,0,0,c.width,c.height);
+        const blob=await new Promise(r=>c.toBlob(r,'image/jpeg',0.82));
+        if(blob)imgs.push({kind:'img',l:bx.l,t:bx.t,r:bx.r,b:bx.b,blob,w:c.width,h:c.height});
+      }
+      canvas.width=canvas.height=0;
+    }
+  }
+  return {pageNo,W,H,lines,imgs,chars};
+}
+function iou(a,b){const x=Math.max(0,Math.min(a.r,b.r)-Math.max(a.l,b.l)),y=Math.max(0,Math.min(a.b,b.b)-Math.max(a.t,b.t));const i=x*y;const u=a.w*a.h+b.w*b.h-i;return u?i/u:0;}
+
+/* --- body size = weighted mode over the whole issue --- */
+function bodySize(pages){const m=new Map();for(const p of pages)for(const l of p.lines){const k=Math.round(l.size);m.set(k,(m.get(k)||0)+l.text.length);}let best=12,bc=0;for(const [k,c] of m)if(c>bc){bc=c;best=k;}return best;}
+
+/* --- pass 2: blocks, reading order, roles --- */
+function buildBlocks(pg,body){
+  const lines=[...pg.lines].sort((a,b)=>a.top-b.top||a.x-b.x);
+  const blocks=[];
+  for(const ln of lines){
+    let best=null,bd=1e9;
+    for(const B of blocks){const L=B.lines[B.lines.length-1];const gap=ln.top-L.bottom;
+      if(gap<-ln.size*0.3||gap>ln.size*1.15)continue;
+      if(Math.abs(ln.size/B.size-1)>0.22)continue;
+      const ov=Math.min(ln.right,B.r)-Math.max(ln.x,B.l);if(ov<0.3*Math.min(ln.right-ln.x,B.r-B.l))continue;
+      if(gap<bd){bd=gap;best=B;}}
+    if(best){best.lines.push(ln);best.l=Math.min(best.l,ln.x);best.r=Math.max(best.r,ln.right);best.b=ln.bottom;best.bold=best.bold&&ln.bold;best.italic=best.italic&&ln.italic;}
+    else blocks.push({kind:'text',lines:[ln],size:ln.size,l:ln.x,r:ln.right,t:ln.top,b:ln.bottom,bold:ln.bold,italic:ln.italic});
+  }
+  // drop caps: 1-char big block glued to the block to its right
+  for(let i=blocks.length-1;i>=0;i--){const B=blocks[i];const txt=B.lines.map(l=>l.text).join('');
+    if(txt.length===1&&B.size>=body*1.8){const host=blocks.find(o=>o!==B&&o.kind==='text'&&o.l>=B.r-B.size*0.4&&o.l<B.r+B.size*1.5&&Math.abs(o.t-B.t)<B.size*1.2);
+      if(host){host.lines[0].text=txt+host.lines[0].text;blocks.splice(i,1);}}}
+  for(const B of blocks){B.text=joinLines(B.lines);B.w=B.r-B.l;B.h=B.b-B.t;}
+  for(const im of pg.imgs)blocks.push(im);
+  // roles
+  for(const B of blocks){if(B.kind!=='text')continue;const ratio=B.size/body;const n=B.lines.length;const len=B.text.length;
+    const quoteish=/^[“"'‘]/.test(B.text)||/[”"]$/.test(B.text)||(B.italic&&len>40)||(len>90&&/[.!?]\s/.test(B.text));
+    if(ratio>=1.65)B.role=quoteish?'quote':'h';
+    else if(ratio>=1.2)B.role=n<=3?'deck':(quoteish?'quote':'p');
+    else if(ratio<0.86){const edge=B.t<pg.H*0.07||B.b>pg.H*0.93;B.role=(len<=40&&edge)||len<=3?'drop':'small';}
+    else if(B.bold&&n<=2&&len<=70&&!/[.!?]$/.test(B.text))B.role='sub';
+    else B.role='p';
+    if(B.role!=='drop'&&/^(by|words|text|photographs?|photos?|story|report)\b/i.test(B.text)&&len<=110)B.role='by';
+  }
+  return blocks.filter(b=>b.role!=='drop');
+}
+function joinLines(lines){
+  const L=lines;const left=Math.min(...L.map(l=>l.x)),right=Math.max(...L.map(l=>l.right));const paras=[];let cur='';
+  for(let i=0;i<L.length;i++){const l=L[i];
+    if(i===0){cur=l.text;continue;}
+    const p=L[i-1];const gap=l.top-p.bottom;const indent=l.x-left>l.size*0.7;const prevShort=p.right<right-l.size*1.8&&/[.!?"”’)]$/.test(p.text);
+    if(gap>l.size*0.9||indent||prevShort){paras.push(cur);cur=l.text;continue;}
+    cur=glue(cur,l.text);
+  }
+  paras.push(cur);return paras.filter(Boolean).join('\n\n');
+}
+function glue(a,b){if(/[A-Za-z]-$/.test(a)&&/^[a-z]/.test(b))return a.slice(0,-1)+b;return a+' '+b;}
+
+/* XY-cut reading order */
+function order(blocks,body,depth=0){
+  if(blocks.length<=1)return blocks;
+  const rl=Math.min(...blocks.map(b=>b.l)),rr=Math.max(...blocks.map(b=>b.r)),rt=Math.min(...blocks.map(b=>b.t)),rb=Math.max(...blocks.map(b=>b.b));
+  const gaps=(axis)=>{const a=axis==='x'?blocks.map(b=>[b.l,b.r]):blocks.map(b=>[b.t,b.b]);a.sort((p,q)=>p[0]-q[0]);const out=[];let end=a[0][1];
+    for(let i=1;i<a.length;i++){if(a[i][0]>end)out.push({pos:(end+a[i][0])/2,size:a[i][0]-end,end});end=Math.max(end,a[i][1]);}return out;};
+  const vg=gaps('x').filter(g=>g.size>=body*0.9).sort((p,q)=>q.size-p.size)[0];
+  if(vg&&depth<12){const A=blocks.filter(b=>b.r<=vg.pos),B=blocks.filter(b=>b.l>vg.pos);if(A.length&&B.length)return [...order(A,body,depth+1),...order(B,body,depth+1)];}
+  const hgs=gaps('y');const wide=b=>(b.r-b.l)>(rr-rl)*0.55;
+  let hg=null;for(const g of hgs.sort((p,q)=>q.size-p.size)){
+    if(g.size>=body*1.8){hg=g;break;}
+    if(g.size>=body*0.55){const above=blocks.filter(b=>Math.abs(b.b-g.end)<body*0.6),below=blocks.filter(b=>Math.abs(b.t-(g.end+g.size))<body*0.6);if(above.some(wide)||below.some(wide)){hg=g;break;}}}
+  if(hg&&depth<12){const A=blocks.filter(b=>b.b<=hg.pos),B=blocks.filter(b=>b.t>hg.pos);if(A.length&&B.length)return [...order(A,body,depth+1),...order(B,body,depth+1)];}
+  return [...blocks].sort((a,b)=>a.t-b.t||a.l-b.l);
+}
+
+/* articles */
+function buildArticles(pages,body,opt){
+  const arts=[];let cur=null;
+  const fresh=(title,pageNo)=>({title,deck:'',by:'',blocks:[],pages:[pageNo,pageNo],cleaned:null});
+  const push=()=>{if(cur&&(cur.blocks.length||cur.title))arts.push(cur);cur=null;};
+  for(const pg of pages){
+    let blocks=buildBlocks(pg,body);
+    // captions: small text just under a picture
+    if(opt.captions){for(const im of blocks.filter(b=>b.kind==='img')){const cap=blocks.find(b=>b.kind==='text'&&b.role==='small'&&!b.used&&b.t>=im.b-body*0.3&&b.t<im.b+body*2.2&&Math.min(b.r,im.r)-Math.max(b.l,im.l)>0);if(cap){im.cap=cap.text.replace(/\n\n/g,' ');cap.used=true;}}
+      blocks=blocks.filter(b=>!b.used);}
+    blocks=order(blocks,body);
+    if(!cur)cur=fresh('',pg.pageNo);
+    let hasBody=cur.blocks.some(b=>b.t==='p');
+    for(const B of blocks){
+      if(B.kind==='img'){cur.blocks.push({t:'img',blob:B.blob,w:B.w,h:B.h,cap:B.cap||''});cur.pages[1]=pg.pageNo;continue;}
+      const txt=B.text;
+      if(B.role==='h'){
+        if(cur.title&&!hasBody&&cur.blocks.every(b=>b.t==='img')){cur.title+=' '+txt;}  // multi-block headline
+        else{push();cur=fresh(txt,pg.pageNo);hasBody=false;}
+        continue;}
+      cur.pages[1]=pg.pageNo;
+      if(B.role==='deck'){if(!hasBody&&!cur.deck)cur.deck=txt.replace(/\n\n/g,' ');else if(!hasBody)cur.deck+=' '+txt;else cur.blocks.push({t:'sub',text:txt});continue;}
+      if(B.role==='by'){if(!cur.by)cur.by=txt;else cur.blocks.push({t:'p',text:txt});continue;}
+      if(B.role==='sub'){if(!hasBody&&!cur.title)cur.title=txt;else cur.blocks.push({t:'sub',text:txt});continue;}
+      if(B.role==='quote'){cur.blocks.push({t:'quote',text:txt.replace(/\n\n/g,' ')});continue;}
+      if(B.role==='small'&&txt.length<60)continue;
+      // body paragraphs, with continuation across blocks / columns / pages
+      const paras=txt.split('\n\n');
+      const last=cur.blocks[cur.blocks.length-1];
+      if(last&&last.t==='p'&&!/[.!?:"”’)\]]$/.test(last.text)&&/^[a-z]/.test(paras[0])){last.text=glue(last.text,paras.shift());}
+      for(const p of paras)if(p)cur.blocks.push({t:'p',text:p});
+      hasBody=true;
+    }
+  }
+  push();
+  if(arts.length&&!arts[0].title)arts[0].title='Front matter';
+  return arts.filter(a=>a.blocks.some(b=>b.t==='p'||b.t==='img')||a.deck);
+}
+
+/* =====================================================================
+   CONVERT FLOW
+   ===================================================================== */
+let pdfDoc=null;
+$('#btnPick').onclick=()=>$('#file').click();
+$('#file').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;pendingFile=f;
+  $('#convName').textContent=f.name.replace(/\.pdf$/i,'');$('#convMeta').textContent='Reading the PDF…';$('#prog').hidden=true;$('#btnConvert').disabled=false;$('#shConv').classList.add('on');
+  try{pdfDoc=await pdfjsLib.getDocument({data:await f.arrayBuffer()}).promise;$('#convMeta').textContent=`${pdfDoc.numPages} pages · ${(f.size/1048576).toFixed(1)} MB`;}
+  catch(err){$('#convMeta').textContent='Could not open this PDF: '+err.message;$('#btnConvert').disabled=true;}
+};
+document.querySelectorAll('.switch').forEach(s=>s.onclick=()=>s.setAttribute('aria-checked',s.getAttribute('aria-checked')!=='true'));
+$('#btnCancelConv').onclick=()=>{$('#shConv').classList.remove('on');pdfDoc=null;};
+$('#optAI').addEventListener('click',()=>{if($('#optAI').getAttribute('aria-checked')==='true'&&!settings().key){toast('Add a Gemini key in Settings first');$('#optAI').setAttribute('aria-checked','false');}});
+
+$('#btnConvert').onclick=async()=>{
+  if(!pdfDoc)return;
+  const opt={images:$('#optImg').getAttribute('aria-checked')==='true',minImg:+$('#optMinImg').value||3,captions:$('#optCap').getAttribute('aria-checked')==='true',ai:$('#optAI').getAttribute('aria-checked')==='true'};
+  const pageList=parsePages($('#optPages').value,pdfDoc.numPages);
+  $('#btnConvert').disabled=true;$('#prog').hidden=false;
+  let lock=null;try{lock=await navigator.wakeLock?.request('screen');}catch{}
+  const prog=(f,t)=>{$('#progBar').style.width=Math.round(f*100)+'%';$('#progTxt').textContent=t;};
+  try{
+    const pages=[];
+    for(let i=0;i<pageList.length;i++){prog(i/pageList.length*0.9,`Page ${pageList[i]} of ${pdfDoc.numPages} — reading text and pictures`);
+      const page=await pdfDoc.getPage(pageList[i]);pages.push(await extractPage(page,pageList[i],opt));page.cleanup();
+      await new Promise(r=>setTimeout(r,0));}
+    prog(0.92,'Working out reading order…');
+    const body=bodySize(pages);
+    const arts=buildArticles(pages,body,opt);
+    const id='m'+Date.now();
+    const cover=pages.find(p=>p.imgs.length)?.imgs[0]?.blob||null;
+    mag={id,title:pendingFile.name.replace(/\.pdf$/i,''),pages:pdfDoc.numPages,created:Date.now(),articles:arts,cover};
+    await DB.put('mags',mag);await DB.put('meta',{id,title:mag.title,pages:mag.pages,created:mag.created,count:arts.length,cover});
+    prog(1,`${arts.length} articles`);
+    $('#shConv').classList.remove('on');pdfDoc=null;
+    openToc();renderShelf();
+    if(opt.ai)cleanAll();
+  }catch(err){console.error(err);$('#progTxt').textContent='Failed: '+err.message;$('#btnConvert').disabled=false;}
+  finally{try{lock&&lock.release();}catch{}}
+};
+
+/* =====================================================================
+   SHELF / TOC / READER
+   ===================================================================== */
+function freeURLs(){objURLs.forEach(u=>URL.revokeObjectURL(u));objURLs=[];}
+function url(blob){const u=URL.createObjectURL(blob);objURLs.push(u);return u;}
+
+async function renderShelf(){
+  const list=(await DB.all('meta')||[]).sort((a,b)=>b.created-a.created);const box=$('#shelf');box.innerHTML='';
+  if(!list.length){box.append(el('div','empty','No magazines yet. Add a PDF and it turns into a list of articles you can read like a web page.'));return;}
+  for(const m of list){const b=el('div','mag');
+    b.innerHTML=`<div class="cover">${m.cover?`<img alt="">`:''}</div><div style="min-width:0"><div class="t">${esc(m.title)}</div><div class="m">${m.count} articles · ${m.pages} pages</div></div><button class="del icon" aria-label="Delete"><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button>`;
+    if(m.cover)b.querySelector('img').src=url(m.cover);
+    b.querySelector('.del').onclick=async e=>{e.stopPropagation();if(!confirm('Delete "'+m.title+'"?'))return;await DB.del('mags',m.id);await DB.del('meta',m.id);renderShelf();};
+    b.onclick=async()=>{mag=await DB.get('mags',m.id);openToc();};
+    box.append(b);}
+}
+function openToc(){show('s-toc');freeURLs();$('#tocTitle').firstChild.textContent=mag.title;$('#tocSub').textContent=`${mag.articles.length} articles · ${mag.pages} pages`;
+  const box=$('#toc');box.innerHTML='';
+  mag.articles.forEach((a,i)=>{const r=el('div','art');const img=a.blocks.find(b=>b.t==='img');
+    r.innerHTML=`<button class="go"><div class="t">${esc(a.title)}</div>${a.deck?`<div class="d">${esc(a.deck)}</div>`:''}<div class="pg">p. ${a.pages[0]}${a.pages[1]!==a.pages[0]?'–'+a.pages[1]:''}${a.cleaned?' <span class="ai">· cleaned</span>':''}</div></button>${img?`<img class="thumb" alt="">`:''}<button class="mrg" aria-label="Merge into previous article" ${i===0?'disabled style="opacity:.25"':''}><svg viewBox="0 0 24 24"><path d="M12 19V6M6 12l6-6 6 6"/></svg></button>`;
+    if(img)r.querySelector('.thumb').src=url(img.blob);
+    r.querySelector('.go').onclick=()=>openArticle(i);
+    r.querySelector('.mrg').onclick=async()=>{if(i===0)return;const p=mag.articles[i-1];p.blocks.push({t:'sub',text:a.title});if(a.deck)p.blocks.push({t:'quote',text:a.deck});p.blocks.push(...a.blocks);p.pages[1]=a.pages[1];p.cleaned=null;mag.articles.splice(i,1);await save();openToc();toast('Merged');};
+    box.append(r);});
+}
+$('#tocBack').onclick=()=>{freeURLs();show('s-shelf');};
+$('#readBack').onclick=()=>openToc();
+
+async function save(){await DB.put('mags',mag);await DB.put('meta',{id:mag.id,title:mag.title,pages:mag.pages,created:mag.created,count:mag.articles.length,cover:mag.cover});}
+
+function openArticle(i){artIdx=i;showOrig=false;renderArticle();show('s-read');}
+function renderArticle(){
+  freeURLs();const a=mag.articles[artIdx];const blocks=(a.cleaned&&!showOrig)?a.cleaned.blocks:a.blocks;
+  const t=(a.cleaned&&!showOrig)?a.cleaned:a;
+  $('#readMag').textContent=`${mag.title} · ${artIdx+1}/${mag.articles.length}`;
+  const R=$('#reader');R.innerHTML='';
+  let start=0;const first=blocks[0];
+  if(first&&first.t==='img'){const im=new Image();im.className='lead';im.src=url(first.blob);im.alt=first.cap||'';R.append(im);start=1;}
+  const h=el('h1','',esc(t.title||a.title));h.style.marginTop=start?'0':'';R.append(h);
+  if(t.deck)R.append(el('p','deck',esc(t.deck)));
+  if(t.by)R.append(el('p','by',esc(t.by)));
+  R.append(el('p','pages',`Pages ${a.pages[0]}${a.pages[1]!==a.pages[0]?'–'+a.pages[1]:''}`+(a.cleaned?(showOrig?' · original text':' · cleaned by AI'):'')));
+  if(first&&first.t==='img'&&first.cap)R.append(el('p','note',esc(first.cap)));
+  for(let i=start;i<blocks.length;i++){const b=blocks[i];
+    if(b.t==='img'){const f=el('figure');const im=new Image();im.src=url(b.blob);im.alt=b.cap||'';im.loading='lazy';f.append(im);if(b.cap)f.append(el('figcaption','',esc(b.cap)));R.append(f);}
+    else if(b.t==='sub')R.append(el('h2','',esc(b.text)));
+    else if(b.t==='quote')R.append(el('blockquote','',esc(b.text)));
+    else R.append(el('p','',esc(b.text)));}
+  $('#prevArt').disabled=artIdx===0;$('#nextArt').disabled=artIdx===mag.articles.length-1;
+  $('#btnOrig').classList.toggle('act',!!a.cleaned&&showOrig);$('#btnOrig').disabled=!a.cleaned;
+  $('#btnClean').classList.toggle('act',!!a.cleaned);
+  window.scrollTo(0,0);
+}
+$('#prevArt').onclick=()=>{if(artIdx>0){artIdx--;showOrig=false;renderArticle();}};
+$('#nextArt').onclick=()=>{if(artIdx<mag.articles.length-1){artIdx++;showOrig=false;renderArticle();}};
+$('#btnOrig').onclick=()=>{showOrig=!showOrig;renderArticle();};
+// swipe between articles
+let sx=0,sy=0;$('#s-read').addEventListener('touchstart',e=>{sx=e.touches[0].clientX;sy=e.touches[0].clientY;},{passive:true});
+$('#s-read').addEventListener('touchend',e=>{const dx=e.changedTouches[0].clientX-sx,dy=e.changedTouches[0].clientY-sy;if(Math.abs(dx)>80&&Math.abs(dy)<60){dx<0?$('#nextArt').click():$('#prevArt').click();}},{passive:true});
+
+/* Aa sheet */
+$('#btnAa').onclick=()=>{$('#shAa').classList.add('on');document.querySelectorAll('.themes button').forEach(b=>b.classList.toggle('on',b.dataset.t===document.documentElement.dataset.theme));};
+$('#btnCloseAa').onclick=()=>$('#shAa').classList.remove('on');
+const setFs=d=>{const v=Math.max(14,Math.min(28,LS.get('safha.fs',18)+d));LS.set('safha.fs',v);document.documentElement.style.setProperty('--fs',v+'px');};
+$('#fsDown').onclick=()=>setFs(-1);$('#fsUp').onclick=()=>setFs(1);
+document.querySelectorAll('.themes button').forEach(b=>b.onclick=()=>{document.documentElement.dataset.theme=b.dataset.t;LS.set('safha.theme',b.dataset.t);document.querySelectorAll('.themes button').forEach(x=>x.classList.toggle('on',x===b));});
+
+/* Settings */
+$('#btnSettings').onclick=()=>{const s=settings();$('#setKey').value=s.key;$('#setModel').value=s.model;$('#setChunk').value=s.chunk;$('#shSet').classList.add('on');};
+$('#btnCloseSet').onclick=()=>$('#shSet').classList.remove('on');
+$('#btnSaveSet').onclick=()=>{LS.set('safha.gk',$('#setKey').value.trim());LS.set('safha.gm',$('#setModel').value.trim()||'gemini-2.5-flash');LS.set('safha.chunk',+$('#setChunk').value||14000);$('#shSet').classList.remove('on');toast('Saved');};
+document.querySelectorAll('.sheet').forEach(s=>s.addEventListener('click',e=>{if(e.target===s&&s.id!=='shConv')s.classList.remove('on');}));
+
+/* =====================================================================
+   GEMINI CLEAN-UP (opt-in, per article)
+   ===================================================================== */
+const PROMPT=`You are cleaning text extracted from a printed magazine PDF so it reads like a web article. Return ONLY JSON, no markdown.
+Rules:
+- Keep every sentence and its wording. Do not summarise, shorten, translate or add anything.
+- Fix broken words, stray hyphenation, wrong line joins, and paragraphs split by column or page breaks. Reorder fragments that are clearly out of sequence.
+- Remove page furniture: page numbers, running heads, section names, URLs, ad text, "continued on page" notes.
+- Mark subheadings as "sub", pull quotes or standfirsts inside the body as "quote", normal paragraphs as "p".
+- The input contains tokens like [IMG 3]. Keep each token exactly once as {"t":"img","n":3} at the place it belongs in the flow (usually where it was).
+Schema: {"title":"","deck":"","by":"","blocks":[{"t":"p","text":""},{"t":"sub","text":""},{"t":"quote","text":""},{"t":"img","n":1}]}`;
+
+async function gemini(text){
+  const s=settings();if(!s.key)throw new Error('No Gemini key');
+  const r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(s.model)}:generateContent?key=${encodeURIComponent(s.key)}`,{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({contents:[{role:'user',parts:[{text:PROMPT+'\n\n---\n'+text}]}],generationConfig:{temperature:0.1,responseMimeType:'application/json'}})});
+  if(!r.ok)throw new Error('Gemini '+r.status+': '+(await r.text()).slice(0,200));
+  const j=await r.json();const raw=j.candidates?.[0]?.content?.parts?.map(p=>p.text||'').join('')||'';
+  return JSON.parse(raw.replace(/^```json\s*|```$/g,'').trim());
+}
+function serialise(a,blocks){const imgs=[];const lines=[`TITLE: ${a.title}`,a.deck?`DECK: ${a.deck}`:'',a.by?`BYLINE: ${a.by}`:''].filter(Boolean);
+  for(const b of blocks){if(b.t==='img'){imgs.push(b);lines.push(`[IMG ${imgs.length}]`);}else if(b.t==='sub')lines.push('## '+b.text);else if(b.t==='quote')lines.push('> '+b.text);else lines.push(b.text);}
+  return {text:lines.join('\n\n'),imgs};}
+async function cleanArticle(a){
+  const s=settings();const {text,imgs}=serialise(a,a.blocks);
+  // chunk long articles by paragraph boundaries
+  const chunks=[];let cur='';for(const part of text.split('\n\n')){if(cur.length+part.length>s.chunk&&cur){chunks.push(cur);cur='';}cur+=(cur?'\n\n':'')+part;}if(cur)chunks.push(cur);
+  const out={title:a.title,deck:a.deck,by:a.by,blocks:[]};const seen=new Set();
+  for(let i=0;i<chunks.length;i++){const j=await gemini((i?`(continuation ${i+1}/${chunks.length} of the same article; TITLE/DECK/BYLINE may be empty)\n\n`:'')+chunks[i]);
+    if(i===0){if(j.title)out.title=j.title;if(j.deck)out.deck=j.deck;if(j.by)out.by=j.by;}
+    for(const b of (j.blocks||[])){if(b.t==='img'){const im=imgs[b.n-1];if(im&&!seen.has(b.n)){seen.add(b.n);out.blocks.push(im);}}else if(b.text&&b.text.trim())out.blocks.push({t:['sub','quote'].includes(b.t)?b.t:'p',text:b.text.trim()});}}
+  imgs.forEach((im,k)=>{if(!seen.has(k+1))out.blocks.push(im);});
+  if(!out.blocks.some(b=>b.t==='p'))throw new Error('Empty result');
+  return out;
+}
+$('#btnClean').onclick=async()=>{const a=mag.articles[artIdx];if(!settings().key){toast('Add a Gemini key in Settings first');return;}
+  if(a.cleaned&&!confirm('Clean this article again?'))return;
+  toast('Cleaning with Gemini…',6000);try{a.cleaned=await cleanArticle(a);showOrig=false;await save();renderArticle();toast('Cleaned');}catch(e){toast(e.message,4000);}};
+$('#tocClean').onclick=()=>{if(!settings().key){toast('Add a Gemini key in Settings first');return;}const n=mag.articles.filter(a=>!a.cleaned).length;if(!n){toast('Everything is already cleaned');return;}if(confirm(`Send ${n} articles to Gemini?`))cleanAll();};
+async function cleanAll(){let lock=null;try{lock=await navigator.wakeLock?.request('screen');}catch{}
+  let done=0,fail=0;const todo=mag.articles.filter(a=>!a.cleaned);
+  for(const a of todo){toast(`Cleaning ${done+fail+1}/${todo.length}…`,4000);try{a.cleaned=await cleanArticle(a);done++;await save();}catch(e){fail++;console.warn(e);}}
+  try{lock&&lock.release();}catch{}
+  toast(`Cleaned ${done}${fail?`, ${fail} failed`:''}`,3000);if($('#s-toc').classList.contains('on'))openToc();else if($('#s-read').classList.contains('on'))renderArticle();}
+
+/* ---------- boot ---------- */
+DB.open().then(renderShelf).catch(e=>{$('#shelf').textContent='Storage unavailable: '+e.message;});
+</script>
+</body>
+</html>

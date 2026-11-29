@@ -11,7 +11,10 @@ TMP=$(mktemp -d)
 (cd "$TMP" && npm pack "pdfjs-dist@$PDFJS_VERSION" --silent >/dev/null && tar xzf pdfjs-dist-*.tgz)
 P="$TMP/package"
 mkdir -p "$A/pdfjs/build"
-cp "$P/build/pdf.min.mjs" "$P/build/pdf.worker.min.mjs" "$A/pdfjs/build/"
+# the "legacy" build of pdf.js carries polyfills, so it also runs on phones with an older Android WebView
+B="$P/legacy/build"; [ -f "$B/pdf.min.mjs" ] || B="$P/build"
+echo "using $B"
+cp "$B/pdf.min.mjs" "$B/pdf.worker.min.mjs" "$A/pdfjs/build/"
 for d in cmaps standard_fonts wasm iccs; do [ -d "$P/$d" ] && cp -r "$P/$d" "$A/pdfjs/"; done
 rm -rf "$TMP"
 du -sh "$A" "$A/pdfjs"

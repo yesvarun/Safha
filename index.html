@@ -214,7 +214,8 @@ svg.i{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.9;stro
   <label class="fld" id="cCustomW"><span>Custom model id</span><input id="cCustom" placeholder="e.g. gemini-3.7-flash" autocomplete="off"></label>
   <div class="row"><label for="cPar">Parallel pages</label><input type="range" id="cPar" min="1" max="10" step="1"><output id="cParO"></output></div>
   <div class="row"><span class="lb">Smart saver</span><small style="color:var(--muted);font-size:12.5px;flex:1">Skip AI on plain one-column text pages</small><span class="tg" style="flex:0"><input type="checkbox" id="cSaver" aria-label="Smart saver"></span></div>
-  <div class="row"><span class="lb">On-device OCR</span><small style="color:var(--muted);font-size:12.5px;flex:1">Reads scanned and broken-font pages on your phone (free), Gemini then orders and proofreads</small><span class="tg" style="flex:0"><input type="checkbox" id="cDev" aria-label="On-device OCR"></span></div>
+  <div class="row"><span class="lb">Proofread</span><small style="color:var(--muted);font-size:12.5px;flex:1">Scanned and broken-font pages: a stronger model (3.6 Flash) checks each article against the page and fixes mistakes</small><span class="tg" style="flex:0"><input type="checkbox" id="cProof" aria-label="Proofread"></span></div>
+  <div class="row"><span class="lb">Tesseract OCR</span><small style="color:var(--muted);font-size:12.5px;flex:1">Read those pages on the phone instead (free, slower, less accurate)</small><span class="tg" style="flex:0"><input type="checkbox" id="cDev" aria-label="On-device OCR"></span></div>
   <div class="row"><label for="cOl">OCR language</label><select id="cOl" style="flex:1;min-height:40px;border-radius:10px;border:1px solid var(--line);background:var(--card);padding:0 8px"><option value="eng">English</option><option value="hin">Hindi</option><option value="pan">Punjabi</option><option value="eng+hin">English + Hindi</option></select></div>
   <div class="row"><span class="lb">Force OCR</span><small style="color:var(--muted);font-size:12.5px;flex:1">Treat every page as scanned (for PDFs whose text is wrong but not detected)</small><span class="tg" style="flex:0"><input type="checkbox" id="cOcr" aria-label="Force OCR"></span></div>
   <p class="note" id="cStore"></p>
@@ -244,9 +245,10 @@ const clamp = (v,a,b) => Math.max(a, Math.min(b, v));
 
 /* ---------------- settings ---------------- */
 const DEF = {fs:19,font:'literata',lh:1.6,mw:36,pad:20,align:'left',para:'space',weight:'400',theme:matchMedia('(prefers-color-scheme: dark)').matches?'dark':'paper',bg:'#ffffff',ink:'#151515',dim:0,imgs:true,quotes:true,dropcap:true,hyph:true,hideAds:true,rate:1};
-const CDEF = {keys:'',model:'gemini-3.5-flash-lite',custom:'',par:4,saver:true,ocr:false,mode:'ai',devocr:true,ocrLang:'eng'};
+const CDEF = {keys:'',model:'gemini-3.5-flash-lite',custom:'',par:4,saver:true,ocr:false,mode:'ai',devocr:false,ocrLang:'eng',proof:true};
 const ld = (k,d) => { try { return {...d, ...JSON.parse(localStorage.getItem(k) || '{}')}; } catch { return {...d}; } };
 let S = ld('patrika.read', DEF), C = ld('patrika.conf', CDEF);
+if (!C.m2) { C.devocr = false; C.proof = true; C.m2 = 1; try { localStorage.setItem('patrika.conf', JSON.stringify(C)); } catch {} }
 const save = () => { try { localStorage.setItem('patrika.read', JSON.stringify(S)); localStorage.setItem('patrika.conf', JSON.stringify(C)); } catch {} };
 const THEMES = {white:['#ffffff','#141414'],paper:['#f8f5ee','#22201c'],sepia:['#f2e6cc','#4a3826'],mint:['#e4f0e6','#1d2b22'],gray:['#e2e2df','#1b1b1b'],dusk:['#2a2c33','#dddad2'],dark:['#141414','#d8d4cc'],black:['#000000','#b9b9b9'],amber:['#0a0a0a','#d6a256']};
 const FONTS = {
@@ -598,31 +600,46 @@ let kIdx = 0, okCount = 0; const cool = new Map();
 function keys(){ return C.keys.split(/[\s,;]+/).map(s => s.trim()).filter(s => s.length > 20); }
 function model(){ return C.model === 'custom' ? (C.custom.trim() || 'gemini-3.5-flash-lite') : C.model; }
 function parseJSON(t){ t = t.trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, ''); try { return JSON.parse(t); } catch { const a = t.indexOf('{'), b = t.lastIndexOf('}'); if (a >= 0 && b > a) return JSON.parse(t.slice(a, b + 1)); throw new Error('Bad JSON from model'); } }
-async function gemini(parts, maxOut){
+let gActive = 0; const gWait = [];
+async function gAcquire(){ while (gActive >= clamp(+C.par || 4, 1, 10)) await new Promise(r => gWait.push(r)); gActive++; }
+function gRelease(){ gActive--; const n = gWait.shift(); if (n) n(); }
+async function gemini(parts, maxOut, mdl = model()){
   const ks = keys(); if (!ks.length) throw Object.assign(new Error('Add a Gemini API key in settings'), {fatal:true});
-  let last, netFails = 0, think = /^gemini-3/.test(model()) && !/lite/.test(model());
-  for (let at = 0; at < 6; at++) {
-    let key = null;
-    for (let j = 0; j < ks.length; j++) { const k = ks[(kIdx + j) % ks.length]; if ((cool.get(k) || 0) < Date.now()) { key = k; kIdx = (kIdx + j + 1) % ks.length; break; } }
-    if (!key) { await sleep(Math.max(600, Math.min(...ks.map(k => cool.get(k) || 0)) - Date.now())); continue; }
-    let r;
-    try {
-      const ac = new AbortController(), to = setTimeout(() => ac.abort(), 120000);
-      r = await fetch(API + encodeURIComponent(model()) + ':generateContent?key=' + encodeURIComponent(key), {method:'POST', headers:{'content-type':'application/json'}, signal:ac.signal,
-        body:JSON.stringify({contents:[{role:'user', parts}], generationConfig:{responseMimeType:'application/json', maxOutputTokens:maxOut, ...(think ? {thinkingConfig:{thinkingLevel:'low'}} : {})}})});
-      clearTimeout(to);
-    } catch (e) { last = e; netFails++; if (netFails >= 3 && !okCount) throw Object.assign(new Error("Can't reach Gemini from here (offline or blocked)"), {fatal:true}); await sleep(900 * (at + 1)); continue; }
-    if (r.status === 429 || r.status >= 500) { cool.set(key, Date.now() + (r.status === 429 ? 12000 * (at + 1) : 2500)); last = new Error('Gemini busy (' + r.status + ')'); continue; }
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok && think && r.status === 400 && /think/i.test(j.error?.message || '')) { think = false; continue; }
-    if (!r.ok) throw Object.assign(new Error(j.error?.message || 'HTTP ' + r.status), {fatal: r.status === 400 || r.status === 401 || r.status === 403 || r.status === 404});
-    const txt = (j.candidates?.[0]?.content?.parts || []).filter(p => !p.thought).map(p => p.text || '').join('');
-    const u = j.usageMetadata || {};
-    try { const js = parseJSON(txt); okCount++; return {js, tin:u.promptTokenCount || 0, tout:(u.candidatesTokenCount || 0) + (u.thoughtsTokenCount || 0)}; }
-    catch (e) { last = e; if (j.candidates?.[0]?.finishReason === 'MAX_TOKENS') maxOut = Math.min(maxOut * 2, 32000); }
-  }
-  throw last || new Error('Gemini failed');
+  await gAcquire();
+  try {
+    let last, netFails = 0, busy = 0, think = /^gemini-[34]/.test(mdl) && !/lite/.test(mdl);
+    for (let at = 0; at < 6; at++) {
+      let key = null;
+      for (let j = 0; j < ks.length; j++) { const k = ks[(kIdx + j) % ks.length]; if ((cool.get(k) || 0) < Date.now()) { key = k; kIdx = (kIdx + j + 1) % ks.length; break; } }
+      if (!key) { await sleep(Math.max(600, Math.min(...ks.map(k => cool.get(k) || 0)) - Date.now())); continue; }
+      let r;
+      try {
+        const ac = new AbortController(), to = setTimeout(() => ac.abort(), 150000);
+        r = await fetch(API + encodeURIComponent(mdl) + ':generateContent?key=' + encodeURIComponent(key), {method:'POST', headers:{'content-type':'application/json'}, signal:ac.signal,
+          body:JSON.stringify({contents:[{role:'user', parts}], generationConfig:{responseMimeType:'application/json', maxOutputTokens:maxOut, ...(think ? {thinkingConfig:{thinkingLevel:'low'}} : {})}})});
+        clearTimeout(to);
+      } catch (e) { last = e; netFails++; if (netFails >= 3 && !okCount) throw Object.assign(new Error("Can't reach Gemini from here (offline or blocked)"), {fatal:true}); await sleep(900 * (at + 1)); continue; }
+      const j = await r.json().catch(() => ({})); const msg = j.error?.message || 'HTTP ' + r.status;
+      if (r.status >= 500) { last = new Error(`${mdl} busy: ${msg}`); if (++busy >= 2) throw Object.assign(last, {busy:true}); await sleep(2500); continue; }
+      if (r.status === 429) { cool.set(key, Date.now() + 12000 * (at + 1)); last = new Error('Gemini rate limit: ' + msg); if (/limit:\s*0\b|per ?day|PerDay/i.test(msg)) throw Object.assign(last, {modelErr:true}); continue; }
+      if (!r.ok && think && r.status === 400 && /think/i.test(msg)) { think = false; at--; continue; }
+      if (r.status === 404 || (r.status === 400 && /model/i.test(msg) && !/api key/i.test(msg))) throw Object.assign(new Error(`${mdl}: ${msg}`), {fatal:true, modelErr:true});
+      if (!r.ok) throw Object.assign(new Error(msg), {fatal: r.status === 400 || r.status === 401 || r.status === 403});
+      const txt = (j.candidates?.[0]?.content?.parts || []).filter(p => !p.thought).map(p => p.text || '').join('');
+      const u = j.usageMetadata || {};
+      try { const js = parseJSON(txt); okCount++; return {js, tin:u.promptTokenCount || 0, tout:(u.candidatesTokenCount || 0) + (u.thoughtsTokenCount || 0)}; }
+      catch (e) { last = e; if (j.candidates?.[0]?.finishReason === 'MAX_TOKENS') maxOut = Math.min(maxOut * 2, 32000); }
+    }
+    throw last || new Error('Gemini failed');
+  } finally { gRelease(); }
 }
+// try models in turn when one is overloaded, unavailable or out of quota
+async function geminiAny(parts, maxOut, models){
+  let last; for (const m of [...new Set(models.filter(Boolean))]) { try { return await gemini(parts, maxOut, m); } catch (e) { last = e; if (e.fatal && !e.modelErr) throw e; } }
+  throw last;
+}
+const chainFor = m => [m, 'gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-3.6-flash'];
+const PROOF_MODELS = ['gemini-3.6-flash', 'gemini-3.8-flash', 'gemini-3.5-flash'];
 function parseIds(v){
   const out = []; const toks = (Array.isArray(v) ? v.map(String) : [String(v ?? '')]).flatMap(s => s.split(/[,\s]+/));
   for (let t of toks) { t = t.trim().toUpperCase(); if (!t) continue;
@@ -672,6 +689,109 @@ async function buildAI(js, P){
 const bx = (o, W, H) => `[${Math.round(o.top / H * 1000)},${Math.round(o.x0 / W * 1000)},${Math.round(o.bot / H * 1000)},${Math.round(o.x1 / W * 1000)}]`;
 const exc = t => t.length > 150 ? t.slice(0, 100) + ' … ' + t.slice(-36) : t;
 
+/* ---------------- Gemini vision for scanned / broken-font pages ---------------- */
+const str = v => typeof v === 'string' ? v.trim() : '';
+const blobB64 = blob => new Promise((res, rej) => { const f = new FileReader(); f.onload = () => res(String(f.result).split(',')[1]); f.onerror = rej; f.readAsDataURL(blob); });
+function normBoxes(bx){
+  if (!Array.isArray(bx)) return []; if (bx.length === 4 && bx.every(v => typeof v === 'number')) bx = [bx];
+  return bx.filter(b => Array.isArray(b) && b.length === 4).map(b => b.map(Number)).map(([y0, x0, y1, x1]) => [clamp(Math.min(y0, y1), 0, 1000), clamp(Math.min(x0, x1), 0, 1000), clamp(Math.max(y0, y1), 0, 1000), clamp(Math.max(x0, x1), 0, 1000)]).filter(([y0, x0, y1, x1]) => y1 - y0 > 8 && x1 - x0 > 8).slice(0, 6);
+}
+// cut the union of boxes out of a canvas; optionally draw red outlines round the target boxes
+async function cutBoxes(src, boxes, outline, maxSide = 3000){
+  const W = src.width, H = src.height, pad = outline ? .012 : 0;
+  let y0 = 1, x0 = 1, y1 = 0, x1 = 0; for (const b of boxes) { y0 = Math.min(y0, b[0] / 1000); x0 = Math.min(x0, b[1] / 1000); y1 = Math.max(y1, b[2] / 1000); x1 = Math.max(x1, b[3] / 1000); }
+  y0 = clamp(y0 - pad, 0, 1); x0 = clamp(x0 - pad, 0, 1); y1 = clamp(y1 + pad, 0, 1); x1 = clamp(x1 + pad, 0, 1);
+  const sx = x0 * W, sy = y0 * H, sw = Math.max(1, (x1 - x0) * W), sh = Math.max(1, (y1 - y0) * H), k = Math.min(1, maxSide / Math.max(sw, sh));
+  const c = document.createElement('canvas'); c.width = Math.round(sw * k); c.height = Math.round(sh * k);
+  const ctx = c.getContext('2d'); ctx.drawImage(src, sx, sy, sw, sh, 0, 0, c.width, c.height);
+  if (outline) { ctx.strokeStyle = 'rgba(225,0,0,.9)'; ctx.lineWidth = Math.max(3, c.width / 350); const o = ctx.lineWidth + 3;
+    for (const b of boxes) ctx.strokeRect((b[1] / 1000 * W - sx) * k - o, (b[0] / 1000 * H - sy) * k - o, (b[3] - b[1]) / 1000 * W * k + 2 * o, (b[2] - b[0]) / 1000 * H * k + 2 * o); }
+  const b = await toBlob(c, .88); const out = {b, w:c.width, h:c.height}; c.width = 0; return out;
+}
+const P_LAYOUT = `Map this printed page (magazine or newspaper) for a reading app.
+Return only JSON: {"articles":[{"kind":"article","title":"Fair play","boxes":[[120,40,610,330]],"photos":[[130,340,400,640]]}]}
+articles: every separate story or section, in the order a reader meets them. kind: article (editorials, columns, features, news, letters, briefs) | ad | contents | other (cover, masthead, puzzles, divider).
+title: the main headline exactly as printed ("" if none).
+boxes: [ymin,xmin,ymax,xmax] on a 0-1000 scale of THIS image, tightly covering that piece's headline, standfirst, byline, ALL its text columns and the author note, and nothing from neighbouring pieces. If the piece is not one rectangle (it wraps around another piece or a photo), give 2-4 rectangles that together cover it exactly. These boxes are used to cut the article out at high resolution, so be precise and complete.
+photos: boxes of real photos or illustrations belonging to that piece (not logos, icons or ornaments), or [].
+Leave out mastheads, page numbers and running heads. A cover, divider or full-page ad: one item of kind "other" or "ad" covering the page.`;
+const pArt = (a, n) => `Transcribe ONE article from this page clipping (page ${n}) for a reading app. Accuracy is everything.
+Target: ${a.title ? `"${a.title}"` : 'the outlined article'}. It is the text inside the RED outlined area(s); text outside the red outline belongs to other articles — ignore it, even where it touches the edge.
+Return only JSON: {"kicker":"","title":"","dek":"","author":"","blocks":[{"t":"p","x":"First paragraph…"}],"author_note":""}
+- Verbatim: every paragraph, in reading order (column by column). Never summarise, shorten, paraphrase, correct or modernise. Keep the original language, spelling, numbers and quotation marks.
+- Put a normal single space between every pair of words, even where the print is tightly spaced. Join only words split by a line-end hyphen ("con-" + "sider" → "consider"); keep real hyphens. A drop-cap letter joins its word.
+- One block per printed paragraph. t = p (paragraph) | sub (subheading) | q (pull quote repeating body text) | cap (photo caption) | sign (a letter writer's name and town).
+- Letters to the editor: each letter's heading as sub, its paragraphs as p, the writer as sign.
+- kicker: small label above the headline; dek: the standfirst; author_note: the line about the writer.`;
+const pProof = o => `You are a meticulous proofreader. Check this transcription of the RED-outlined article in the image, word by word against the image.
+
+TRANSCRIPTION:
+T: ${o.title}
+${o.blocks.map((b, i) => `P${i + 1}: ${b.x}`).join('\n')}
+
+Return only JSON: {"fix":[["P3","wrong text exactly as in the transcription","corrected text"]]}
+Fix: wrong words, letters, digits and punctuation; words run together ("bya" → "by a"); words split apart; text that belongs to a different article (give "" as the corrected text). RESTORE anything left out — words, a line, a whole sentence or paragraph: quote the transcription text right before the gap as the wrong text and give it back with the missing text added. Use "T" for the title. List only real mistakes; if everything is right return {"fix":[]}.`;
+const ROLES2 = new Set(['p','sub','q','cap','sign']);
+function normArt(js){
+  const blocks = [];
+  for (const b of (Array.isArray(js?.blocks) ? js.blocks : [])) {
+    let t = String(b.t || b.type || 'p').toLowerCase(); if (!ROLES2.has(t)) t = t.startsWith('sub') ? 'sub' : t.startsWith('quot') ? 'q' : t.startsWith('cap') ? 'cap' : 'p';
+    const x = str(b.x ?? b.text); if (!x) continue;
+    if (t === 'p') x.split(/\n\s*\n/).map(v => v.replace(/\s*\n\s*/g, ' ').trim()).filter(Boolean).forEach(v => blocks.push({t, x:v}));
+    else blocks.push({t, x:x.replace(/\s*\n\s*/g, ' ')});
+  }
+  return {kicker:str(js?.kicker), title:str(js?.title), dek:str(js?.dek), author:str(js?.author), note:str(js?.author_note), blocks};
+}
+function applyFix(o, fix){
+  let n = 0;
+  for (const f of (Array.isArray(fix) ? fix : [])) {
+    if (!Array.isArray(f) || f.length < 3) continue; const [id, wrong, right] = f.map(v => typeof v === 'string' ? v : String(v ?? ''));
+    if (!wrong || wrong === right) continue;
+    if (/^T$/i.test(id.trim())) { if (o.title.includes(wrong)) { o.title = o.title.replace(wrong, right).trim(); n++; } continue; }
+    const tgt = o.blocks[parseInt(id.replace(/\D/g, ''), 10) - 1];
+    const b = tgt && tgt.x.includes(wrong) ? tgt : o.blocks.find(x => x.x.includes(wrong));
+    if (b) { b.x = b.x.replace(wrong, right).replace(/\s{2,}/g, ' ').trim(); n++; }
+  }
+  o.blocks = o.blocks.filter(b => b.x); o.fixes = n; return o;
+}
+const toBlocks = o => { const bl = []; if (o.kicker) bl.push({t:'kicker', x:o.kicker}); if (o.title) bl.push({t:'h', x:o.title}); if (o.dek) bl.push({t:'dek', x:o.dek}); if (o.author) bl.push({t:'by', x:o.author});
+  for (const b of o.blocks) bl.push({t:b.t === 'sign' ? 'cap' : b.t, x:b.x}); if (o.note) bl.push({t:'cap', x:o.note}); return bl; };
+// 1) Gemini maps the articles on the page  2) each article is cut out sharp and transcribed on its own  3) a stronger model proofreads it
+async function visionPage(page, n, mag, cv, W, H, big){
+  const note = t => jobNote(mag.id, `page ${n}: ${t}`);
+  note('finding the articles…');
+  const lay = await geminiAny([{inline_data:{mime_type:'image/jpeg', data:b64jpeg(cv, 1400, .82)}}, {text:P_LAYOUT}], 4096, chainFor(model()));
+  let tin = lay.tin, tout = lay.tout;
+  const arts = (Array.isArray(lay.js?.articles) ? lay.js.articles : []).map(a => ({kind:['article','ad','contents','other'].includes(a.kind) ? a.kind : 'article', title:str(a.title), boxes:normBoxes(a.boxes ?? a.box_2d ?? a.box), photos:normBoxes(a.photos)})).filter(a => a.boxes.length);
+  if (!arts.length) throw new Error('no articles found on the page');
+  const hi = (await renderPage(page, big ? (W > H ? 3600 : 2400) : 1800)).cv;
+  const jobs = [];
+  try { // cut every clipping first, one at a time (keeps phone memory low)
+    for (const a of arts) {
+      const pics = []; for (const pb of a.photos) pics.push({t:'img', ...await cutBoxes(hi, [pb], false, 1200), cap:''});
+      const plain = a.kind === 'ad' || (a.kind === 'other' && !a.title);
+      jobs.push({a, pics, clip:await cutBoxes(hi, a.boxes, !plain, plain ? 1400 : 3000), orig:plain ? null : await cutBoxes(hi, a.boxes, false, 1600), plain});
+    }
+  } finally { hi.width = 0; }
+  let done = 0;
+  const pieces = await Promise.all(jobs.map(async ({a, pics, clip, orig, plain}) => {
+    if (plain) return {kind:a.kind, cont:false, blocks:[{t:'img', ...clip, cap:''}]};
+    const img = {inline_data:{mime_type:'image/jpeg', data:await blobB64(clip.b)}};
+    try {
+      const r = await geminiAny([img, {text:pArt(a, n)}], 12000, chainFor(model())); tin += r.tin; tout += r.tout;
+      let o = normArt(r.js); if (!o.title) o.title = a.title; if (!o.blocks.length) throw new Error('no text returned');
+      if (C.proof !== false) { try { note(`proofreading “${(o.title || 'article').slice(0, 40)}”…`); const pr = await geminiAny([img, {text:pProof(o)}], 4096, PROOF_MODELS); tin += pr.tin; tout += pr.tout; o = applyFix(o, pr.js?.fix); } catch (e) { if (e.fatal && !e.modelErr) throw e; console.warn('proofread', e); } }
+      note(`read ${++done} of ${jobs.length} articles`);
+      return {kind:a.kind, cont:!o.title, blocks:[...pics, ...toBlocks(o)]};
+    } catch (e) {
+      if (e.fatal && !e.modelErr) throw e; console.warn('article', n, e);
+      return {kind:a.kind, cont:false, fail:true, blocks:[...(a.title ? [{t:'h', x:a.title}] : []), {t:'img', ...orig, cap:''}, {t:'cap', x:'Gemini could not read this article just now — here is the original. Library → "Retry AI on failed pages" tries again.'}]};
+    }
+  }));
+  jobNote(mag.id, '');
+  return {pieces:pieces.map(({fail, ...p}) => p), tin, tout, fb:pieces.some(p => p.fail)};
+}
+
 /* ---------------- page pipeline ---------------- */
 async function processPage(pdf, n, mag){
   const page = await pdf.getPage(n);
@@ -686,7 +806,7 @@ async function processPage(pdf, n, mag){
     const scanned = chars < 60 && I.some(im => (im.x1 - im.x0) * (im.bot - im.top) > .5 * W * H);
     const big = Math.max(W, H) > 1000; // newspaper broadsheet: needs more pixels to read small print
     let ocrish = C.ocr || chars < 60 || bad, ocrd = false;
-    if (ocrish && C.devocr !== false && (bad || scanned || C.ocr)) { // read the page on the device with Tesseract
+    if (ocrish && C.devocr === true && (bad || scanned || C.ocr)) { // read the page on the device with Tesseract
       try {
         jobNote(mag.id, `page ${n}: on-device OCR…`);
         const hi = await renderPage(page, big ? (W > H ? 3600 : 2400) : 1800); hiCv = hi.cv;
@@ -715,6 +835,10 @@ async function processPage(pdf, n, mag){
       rec.pieces = ocrish && (bad || scanned) ? await pagePic(mag.mode === 'ai' ? 'Original page.' : 'This page is scanned or uses broken fonts. Turn on on-device OCR in settings, or use AI reflow, to read it.') : buildQuick(P);
       return rec;
     }
+    if (ocrish) { // read the page article by article from sharp crops, then proofread
+      try { const v = await visionPage(page, n, mag, cv, W, H, big); rec.pieces = v.pieces; rec.ai = true; rec.tin = v.tin; rec.tout = v.tout; if (v.fb) rec.fb = true; return rec; }
+      catch (e) { if (e.fatal && !e.modelErr) throw e; console.warn('vision', n, e); jobNote(mag.id, `page ${n}: reading the whole page instead…`); }
+    }
     const enc = (c, q) => { const d = c.toDataURL('image/jpeg', q); return d.slice(d.indexOf(',') + 1); };
     let parts = [{inline_data:{mime_type:'image/jpeg', data:b64jpeg(cv, (ocrish || ocrd) ? 1600 : 1100, (ocrish || ocrd) ? .82 : .72)}}];
     if ((ocrish || ocrd) && big) { // two sharp halves so Gemini can read (or proofread) the small print
@@ -729,11 +853,11 @@ async function processPage(pdf, n, mag){
     const ilist = I.map(i => `${i.id} ${bx(i, W, H)}`).join('\n') || '(none)';
     const multi = parts.length > 1 ? `\n\nIMAGES: image 1 is the whole page (use it for layout; box_2d values refer to image 1). Images 2 and 3 are the TOP and BOTTOM halves of the same page at high resolution; they overlap a little, so never repeat text that appears in both. Read small print from images 2 and 3.${ocrish ? ' Transcribe EVERY article on the page completely, word for word — do not summarise or skip any.' : ''}` : '';
     try {
-      const res = await gemini([...parts, {text:`${PROMPT}${multi}${ocrd ? OCR_NOTE : ''}\n\nPAGE ${n}\nTEXT BLOCKS (id box size lines | ${ocrd ? 'full OCR text' : 'excerpt'}):\n${list}\n\nPHOTOS:\n${ilist}`}], ocrish ? (big ? 32000 : 16000) : ocrd ? 12000 : 4096);
+      const res = await (ocrish ? geminiAny : gemini)([...parts, {text:`${PROMPT}${multi}${ocrd ? OCR_NOTE : ''}\n\nPAGE ${n}\nTEXT BLOCKS (id box size lines | ${ocrd ? 'full OCR text' : 'excerpt'}):\n${list}\n\nPHOTOS:\n${ilist}`}], ocrish ? (big ? 32000 : 16000) : ocrd ? 12000 : 4096, ...(ocrish ? [chainFor(model())] : []));
       rec.pieces = await buildAI(res.js, P); rec.ai = true; rec.tin = res.tin; rec.tout = res.tout;
       if (ocrish && !rec.pieces.some(p => p.blocks.some(b => b.t === 'p'))) { rec.pieces = [...rec.pieces, ...await pagePic('Gemini could not read the text on this page — here is the original. Library → "Retry AI on failed pages" tries again.')]; rec.fb = true; }
     } catch (e) {
-      if (e.fatal) throw e; console.warn('page', n, e);
+      if (e.fatal && !e.modelErr) throw e; console.warn('page', n, e); jobNote(mag.id, '');
       rec.pieces = ocrish ? await pagePic('Gemini was busy and could not read this page — here is the original. Library → "Retry AI on failed pages" tries again.') : buildQuick(P); rec.fb = true;
     }
     return rec;
@@ -868,7 +992,7 @@ drop.addEventListener('drop', e => startImport(e.dataTransfer.files[0]));
 /* ---------------- app settings ---------------- */
 function openApp(){
   $('#cKeys').value = C.keys; $('#cModel').value = C.model; $('#cCustom').value = C.custom; $('#cPar').value = C.par; $('#cParO').textContent = C.par;
-  $('#cSaver').checked = C.saver; $('#cOcr').checked = C.ocr; $('#cDev').checked = C.devocr !== false; $('#cOl').value = C.ocrLang || 'eng'; $('#cCustomW').hidden = C.model !== 'custom';
+  $('#cSaver').checked = C.saver; $('#cOcr').checked = C.ocr; $('#cDev').checked = C.devocr === true; $('#cProof').checked = C.proof !== false; $('#cOl').value = C.ocrLang || 'eng'; $('#cCustomW').hidden = C.model !== 'custom';
   sheet('#shApp');
   navigator.storage?.estimate?.().then(e => { $('#cStore').textContent = `Storage used on this device: ${(e.usage / 1048576).toFixed(0)} MB of ${(e.quota / 1048576 / 1024).toFixed(1)} GB available.`; }).catch(() => {});
 }
@@ -880,6 +1004,7 @@ $('#cPar').oninput = e => { C.par = +e.target.value; $('#cParO').textContent = C
 $('#cSaver').onchange = e => { C.saver = e.target.checked; save(); };
 $('#cOcr').onchange = e => { C.ocr = e.target.checked; save(); };
 $('#cDev').onchange = e => { C.devocr = e.target.checked; save(); };
+$('#cProof').onchange = e => { C.proof = e.target.checked; save(); };
 $('#cOl').onchange = e => { C.ocrLang = e.target.value; save(); };
 $('#cDone').onclick = closeSheet;
 

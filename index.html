@@ -335,7 +335,14 @@ function crop(src, x, y, w, h, maxW = 1200){
   w = clamp(Math.round(w), 1, src.width - x); h = clamp(Math.round(h), 1, src.height - y);
   const k = Math.min(1, maxW / w); const c = document.createElement('canvas'); c.width = Math.round(w * k); c.height = Math.round(h * k);
   c.getContext('2d').drawImage(src, x, y, w, h, 0, 0, c.width, c.height);
-  return toBlob(c).then(b => { const o = {b, w:c.width, h:c.height}; c.width = 0; return o; });
+  const sd = picVar(c);
+  return toBlob(c).then(b => { const o = {b, w:c.width, h:c.height, sd}; c.width = 0; return o; });
+}
+// spread of brightness on a 24×24 thumbnail: photos ≈ 40–80, flat tints and paper textures < 15
+function picVar(src){
+  try { const t = document.createElement('canvas'); t.width = t.height = 24; const x = t.getContext('2d', {willReadFrequently:true}); x.drawImage(src, 0, 0, 24, 24);
+    const d = x.getImageData(0, 0, 24, 24).data; let s = 0, s2 = 0; for (let i = 0; i < d.length; i += 4) { const l = .299 * d[i] + .587 * d[i + 1] + .114 * d[i + 2]; s += l; s2 += l * l; }
+    const n = d.length / 4, m = s / n; return Math.sqrt(Math.max(0, s2 / n - m * m)); } catch { return 50; }
 }
 function b64jpeg(cv, maxW, q){
   let c = cv; if (cv.width > maxW) { c = document.createElement('canvas'); c.width = maxW; c.height = Math.round(cv.height * maxW / cv.width); c.getContext('2d').drawImage(cv, 0, 0, c.width, c.height); }
@@ -468,7 +475,7 @@ function buildQuick(P){
   const {B, order, crops, W, H} = P; const body = P.body;
   const chars = B.reduce((s, b) => s + b.chars, 0);
   const furn = b => (b.top < H * .055 || b.bot > H * .955) && b.chars < 90;
-  const items = order.filter(o => o.isImg ? !(chars > 300 && (o.x1 - o.x0) * (o.bot - o.top) > .8 * W * H) : !furn(o));
+  const items = order.filter(o => o.isImg ? !((o.x1 - o.x0) * (o.bot - o.top) > .8 * W * H && chars > 300) : !furn(o));
   const QRE = /^["“‘'«].{8,}["”’'»]$/s;
   let hb = null; for (const b of items) if (!b.isImg && !QRE.test(b.text) && b.fs >= 1.45 * body && b.chars >= 4 && b.chars < 240 && (!hb || b.fs > hb.fs)) hb = b;
   const capOf = new Map();
@@ -576,6 +583,20 @@ async function buildAI(js, P){
     }
     pieces.push({kind:['article','ad','contents','other'].includes(pc.kind) ? pc.kind : 'article', cont:!!pc.cont, blocks});
   }
+  { // safety net: never lose a big picture (full-page photo, cover, opener) the model left out
+    const {I = [], W = 1, H = 1} = P, chars = B.reduce((s, b) => s + b.chars, 0);
+    for (const im of I) {
+      const c = crops[im.id], area = (im.x1 - im.x0) * (im.bot - im.top);
+      if (usedI.has(im.id) || !c || area < .5 * W * H || (c.sd ?? 50) < 18) continue; // only page-sized pictures: smaller ones may belong to an ad
+      if (area > .8 * W * H && chars > 300) continue; // page background behind text, not a photo
+      if (pieces.length && pieces.every(p => p.kind === 'ad')) break; // a full-page ad: leave it as the ad
+      const has = pieces.some(p => p.blocks.some(b => b.t === 'img' && b.w * b.h >= .5 * c.w * c.h));
+      if (has) continue;
+      usedI.add(im.id);
+      const tgt = pieces.find(p => p.kind !== 'ad' && p.kind !== 'contents' && p.blocks.some(b => b.t === 'h'));
+      if (tgt) tgt.blocks.unshift({t:'img', ...c, cap:''}); else pieces.push({kind:'other', cont:false, blocks:[{t:'img', ...c, cap:''}]});
+    }
+  }
   if (!js.ocr) { // safety net: never silently lose body text the model skipped
     const lost = B.filter(b => !used.has(b.id) && b.chars >= 150 && Math.abs(b.fs - body) / body < .16);
     if (lost.length) { let tgt = [...pieces].reverse().find(p => p.kind !== 'ad'); if (!tgt) pieces.push(tgt = {kind:'article', cont:true, blocks:[]}); paras(lost).forEach(x => tgt.blocks.push({t:'p', x})); }
@@ -599,11 +620,15 @@ async function processPage(pdf, n, mag){
     let bi = 0, ii = 0; for (const o of order) o.id = o.isImg ? 'I' + (++ii) : 'B' + (++bi);
     const crops = {};
     for (const im of I) crops[im.id] = await crop(cv, im.x0 * scale, im.top * scale, (im.x1 - im.x0) * scale, (im.bot - im.top) * scale);
+    if (!I.length && B.reduce((s, b) => s + b.chars, 0) < 250 && picVar(cv) > 30) { // a picture page with no image object (e.g. drawn as vectors)
+      const im = {isImg:true, x0:0, x1:W, top:0, bot:H, id:'I1'}; I.push(im); order.push(im); crops.I1 = await crop(cv, 0, 0, cv.width, cv.height, 1600);
+    }
     const P = {B, I, order, crops, W, H, body};
     const chars = B.reduce((s, b) => s + b.chars, 0);
     const rec = {k:pk(mag.id, n), n, pieces:[], ai:false};
     let wantAI = mag.mode === 'ai';
     if (wantAI && !chars && !I.length && !C.ocr) wantAI = false; // blank page
+    if (wantAI && chars < 30 && I.length === 1 && (I[0].x1 - I[0].x0) * (I[0].bot - I[0].top) > .8 * W * H && !C.ocr) wantAI = false; // a picture-only page: no AI needed
     if (wantAI && C.saver && !C.ocr && !I.length && B.length && chars > 400) { // plain single-column text page: on-device order is reliable
       const wid = Math.max(...B.map(b => b.x1 - b.x0)), main = B.reduce((m, b) => b.chars > m.chars ? b : m);
       if (B.every(b => Math.min(b.x1, main.x1) - Math.max(b.x0, main.x0) > .5 * Math.min(b.x1 - b.x0, wid)) && !B.some(b => b.fs > 1.4 * body)) wantAI = false;

@@ -1,0 +1,56 @@
+plugins {
+    id 'com.android.application' version '8.11.1'
+}
+
+android {
+    namespace 'com.yesvarun.patrika'
+    compileSdk 36
+
+    defaultConfig {
+        applicationId 'com.yesvarun.patrika'
+        minSdk 26
+        targetSdk 36
+        versionCode((System.getenv('GITHUB_RUN_NUMBER') ?: '1') as int)
+        versionName '1.0.' + (System.getenv('GITHUB_RUN_NUMBER') ?: '0')
+    }
+
+    // One fixed key for every build, so a new APK installs over the old one and keeps your library.
+    signingConfigs {
+        fixed {
+            storeFile file('patrika.jks')
+            storePassword 'patrika-app'
+            keyAlias 'patrika'
+            keyPassword 'patrika-app'
+        }
+    }
+
+    buildTypes {
+        debug {
+            signingConfig signingConfigs.fixed
+            applicationIdSuffix '.check'   // emulator check build, never clashes with the real app
+        }
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.fixed
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_11
+        targetCompatibility JavaVersion.VERSION_11
+    }
+
+    lint {
+        abortOnError false
+        checkReleaseBuilds false
+    }
+
+    androidResources {
+        noCompress += ['wasm', 'bcmap', 'pfb']
+    }
+}
+
+dependencies {
+    implementation 'androidx.webkit:webkit:1.11.0'
+    implementation platform('org.jetbrains.kotlin:kotlin-bom:1.8.22')
+}

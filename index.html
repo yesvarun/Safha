@@ -462,6 +462,17 @@ function paras(blocks){
   push(); return out;
 }
 const one = b => paras([b]).join(' ');
+const STOP = new Set('the of and to in a is that for it on as with was by be this are at from or an his her has have not but which their its they were will would been can more also who than'.split(' '));
+// true when the PDF's text layer is junk (broken fonts, legacy Hindi/Punjabi encodings, replacement characters)
+function textBad(B){
+  const all = B.map(b => b.text).join(' '); const n = all.replace(/\s/g, '').length; if (n < 60) return false;
+  let bad = 0, lat = 0, ind = 0;
+  for (const ch of all) { const c = ch.codePointAt(0); if (c === 0xFFFD || (c < 32 && !/\s/.test(ch)) || (c >= 0xE000 && c <= 0xF8FF)) bad++; else if (/[A-Za-z\u00C0-\u024F]/.test(ch)) lat++; else if (c >= 0x0900 && c <= 0x0DFF) ind++; }
+  if (bad / n > .02) return true;
+  if ((lat + ind) / n < .5) return true;
+  if (lat / n > .6 && n > 300) { const t = all.toLowerCase().match(/[a-z\u00e0-\u00ff]+/g) || []; if (t.length > 60 && t.filter(w => STOP.has(w)).length / t.length < .05) return true; }
+  return false;
+}
 
 /* ---------------- quick (on-device) build ---------------- */
 function buildQuick(P){
@@ -601,23 +612,47 @@ async function processPage(pdf, n, mag){
     for (const im of I) crops[im.id] = await crop(cv, im.x0 * scale, im.top * scale, (im.x1 - im.x0) * scale, (im.bot - im.top) * scale);
     const P = {B, I, order, crops, W, H, body};
     const chars = B.reduce((s, b) => s + b.chars, 0);
+    const bad = textBad(B); // broken fonts: the PDF's own text is garbage, so the page must be read from the image
+    const scanned = chars < 60 && I.some(im => (im.x1 - im.x0) * (im.bot - im.top) > .5 * W * H);
     const rec = {k:pk(mag.id, n), n, pieces:[], ai:false};
     let wantAI = mag.mode === 'ai';
     if (wantAI && !chars && !I.length && !C.ocr) wantAI = false; // blank page
-    if (wantAI && C.saver && !C.ocr && !I.length && B.length && chars > 400) { // plain single-column text page: on-device order is reliable
+    if (wantAI && C.saver && !C.ocr && !bad && !I.length && B.length && chars > 400) { // plain single-column text page: on-device order is reliable
       const wid = Math.max(...B.map(b => b.x1 - b.x0)), main = B.reduce((m, b) => b.chars > m.chars ? b : m);
       if (B.every(b => Math.min(b.x1, main.x1) - Math.max(b.x0, main.x0) > .5 * Math.min(b.x1 - b.x0, wid)) && !B.some(b => b.fs > 1.4 * body)) wantAI = false;
     }
-    if (!wantAI) { rec.pieces = buildQuick(P); cv.width = 0; return rec; }
-    const ocrish = C.ocr || chars < 60;
-    const img = b64jpeg(cv, ocrish ? 1600 : 1100, ocrish ? .82 : .72);
-    P.full = await toBlob(cv, .86); cv.width = 0;
-    const list = C.ocr ? '(omitted: transcribe the page, set "ocr":true)' : (order.filter(o => !o.isImg).map(b => `${b.id} ${bx(b, W, H)} ${b.fs.toFixed(1)}pt ${b.lines.length}L | ${exc(b.text)}`).join('\n') || '(none)');
+    const ocrish = C.ocr || chars < 60 || bad;
+    // pages whose text can't be used: never show junk text — show the page picture instead
+    const pagePic = async note => { const c = await crop(cv, 0, 0, cv.width, cv.height, 1600); return [{kind:'other', cont:false, blocks:[{t:'img', ...c, cap:''}, {t:'cap', x:note}]}]; };
+    if (!wantAI) {
+      rec.pieces = ocrish && (bad || scanned) ? await pagePic(mag.mode === 'ai' ? 'Original page.' : 'This page is scanned or uses broken fonts, so its text can only be read with AI reflow (library → Redo with AI).') : buildQuick(P);
+      cv.width = 0; return rec;
+    }
+    const big = Math.max(W, H) > 1000; // newspaper broadsheet: needs more pixels to read small print
+    let parts;
+    if (ocrish) {
+      let hc = cv; if (big) { hc = (await renderPage(page, W > H ? 3600 : 2400)).cv; }
+      const half = Math.round(hc.height * .53), top = document.createElement('canvas'), bot = document.createElement('canvas');
+      const enc = c => { const d = c.toDataURL('image/jpeg', .85); return d.slice(d.indexOf(',') + 1); };
+      parts = [{inline_data:{mime_type:'image/jpeg', data:b64jpeg(cv, 1600, .82)}}];
+      if (big) {
+        top.width = bot.width = hc.width; top.height = half; bot.height = hc.height - (hc.height - half);
+        top.getContext('2d').drawImage(hc, 0, 0, hc.width, half, 0, 0, hc.width, half);
+        bot.getContext('2d').drawImage(hc, 0, hc.height - half, hc.width, half, 0, 0, hc.width, half);
+        parts.push({inline_data:{mime_type:'image/jpeg', data:enc(top)}}, {inline_data:{mime_type:'image/jpeg', data:enc(bot)}});
+        top.width = bot.width = 0; if (hc !== cv) hc.width = 0;
+      }
+    } else parts = [{inline_data:{mime_type:'image/jpeg', data:b64jpeg(cv, 1100, .72)}}];
+    P.full = await toBlob(cv, .86);
+    const list = ocrish ? `(omitted: ${bad ? "this PDF's text layer is garbled (broken fonts)" : 'the page has no text layer (scanned)'} — read everything from the image, set "ocr":true and give "text" for every item)` : (order.filter(o => !o.isImg).map(b => `${b.id} ${bx(b, W, H)} ${b.fs.toFixed(1)}pt ${b.lines.length}L | ${exc(b.text)}`).join('\n') || '(none)');
     const ilist = I.map(i => `${i.id} ${bx(i, W, H)}`).join('\n') || '(none)';
+    const multi = parts.length > 1 ? `\n\nIMAGES: image 1 is the whole page (use it for layout; box_2d values refer to image 1). Images 2 and 3 are the TOP and BOTTOM halves of the same page at high resolution; they overlap a little, so never repeat text that appears in both. Read the words from images 2 and 3. Transcribe EVERY article on the page completely, word for word — do not summarise or skip any.` : '';
     try {
-      const res = await gemini([{inline_data:{mime_type:'image/jpeg', data:img}}, {text:`${PROMPT}\n\nPAGE ${n}\nTEXT BLOCKS (id box size lines | excerpt):\n${list}\n\nPHOTOS:\n${ilist}`}], ocrish ? 16000 : 4096);
+      const res = await gemini([...parts, {text:`${PROMPT}${multi}\n\nPAGE ${n}\nTEXT BLOCKS (id box size lines | excerpt):\n${list}\n\nPHOTOS:\n${ilist}`}], ocrish ? (big ? 32000 : 16000) : 4096);
       rec.pieces = await buildAI(res.js, P); rec.ai = true; rec.tin = res.tin; rec.tout = res.tout;
-    } catch (e) { if (e.fatal) throw e; console.warn('page', n, e); rec.pieces = buildQuick(P); rec.fb = true; }
+      if (ocrish && !rec.pieces.some(p => p.blocks.some(b => b.t === 'p'))) { rec.pieces = [...rec.pieces, ...await pagePic('Gemini could not read the text on this page — here is the original. Library → "Retry AI on failed pages" tries again.')]; rec.fb = true; }
+    } catch (e) { if (e.fatal) throw e; console.warn('page', n, e); rec.pieces = ocrish ? await pagePic('Gemini was busy and could not read this page — here is the original. Library → "Retry AI on failed pages" tries again.') : buildQuick(P); rec.fb = true; }
+    cv.width = 0;
     return rec;
   } finally { page.cleanup(); }
 }
@@ -959,7 +994,7 @@ if (new URLSearchParams(location.search).has('share')) {
   try { const c = await caches.open('patrika-share'); const r = await c.match('shared.pdf'); history.replaceState(null, '', location.pathname);
     if (r) { const name = decodeURIComponent(r.headers.get('x-name') || 'magazine.pdf'); const b = await r.blob(); await c.delete('shared.pdf'); startImport(new File([b], name, {type:'application/pdf'})); } } catch {}
 }
-window.__patrika = {DBX, Jobs, get R(){ return R; }, dbg:{lib, openPdf, buildLines, buildBlocks, findImages, xyOrder, bodyFs, buildQuick}};
+window.__patrika = {DBX, Jobs, get R(){ return R; }, dbg:{lib, openPdf, buildLines, buildBlocks, findImages, xyOrder, bodyFs, buildQuick, textBad}};
 }
 </script>
 </body>

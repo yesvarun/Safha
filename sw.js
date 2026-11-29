@@ -17,7 +17,7 @@ self.addEventListener('fetch', e => {
   }
   if (req.method !== 'GET') return;
   if (u.hostname === 'generativelanguage.googleapis.com') return;
-  if (/^(cdn\.jsdelivr\.net|fonts\.googleapis\.com|fonts\.gstatic\.com)$/.test(u.hostname)) {
+  if (/^(cdn\.jsdelivr\.net|fonts\.googleapis\.com|fonts\.gstatic\.com|tessdata\.projectnaptha\.com)$/.test(u.hostname)) {
     e.respondWith(caches.open(CDN).then(async c => { const hit = await c.match(req); if (hit) return hit; const r = await fetch(req); if (r.ok || r.type === 'opaque') c.put(req, r.clone()); return r; }));
     return;
   }

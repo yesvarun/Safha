@@ -214,7 +214,9 @@ svg.i{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.9;stro
   <label class="fld" id="cCustomW"><span>Custom model id</span><input id="cCustom" placeholder="e.g. gemini-3.7-flash" autocomplete="off"></label>
   <div class="row"><label for="cPar">Parallel pages</label><input type="range" id="cPar" min="1" max="10" step="1"><output id="cParO"></output></div>
   <div class="row"><span class="lb">Smart saver</span><small style="color:var(--muted);font-size:12.5px;flex:1">Skip AI on plain one-column text pages</small><span class="tg" style="flex:0"><input type="checkbox" id="cSaver" aria-label="Smart saver"></span></div>
-  <div class="row"><span class="lb">Force OCR</span><small style="color:var(--muted);font-size:12.5px;flex:1">For Hindi/Punjabi PDFs with broken legacy fonts or scans</small><span class="tg" style="flex:0"><input type="checkbox" id="cOcr" aria-label="Force OCR"></span></div>
+  <div class="row"><span class="lb">On-device OCR</span><small style="color:var(--muted);font-size:12.5px;flex:1">Reads scanned and broken-font pages on your phone (free), Gemini then orders and proofreads</small><span class="tg" style="flex:0"><input type="checkbox" id="cDev" aria-label="On-device OCR"></span></div>
+  <div class="row"><label for="cOl">OCR language</label><select id="cOl" style="flex:1;min-height:40px;border-radius:10px;border:1px solid var(--line);background:var(--card);padding:0 8px"><option value="eng">English</option><option value="hin">Hindi</option><option value="pan">Punjabi</option><option value="eng+hin">English + Hindi</option></select></div>
+  <div class="row"><span class="lb">Force OCR</span><small style="color:var(--muted);font-size:12.5px;flex:1">Treat every page as scanned (for PDFs whose text is wrong but not detected)</small><span class="tg" style="flex:0"><input type="checkbox" id="cOcr" aria-label="Force OCR"></span></div>
   <p class="note" id="cStore"></p>
   <div class="acts"><button class="btn pri" id="cDone">Done</button></div></section>
 
@@ -242,7 +244,7 @@ const clamp = (v,a,b) => Math.max(a, Math.min(b, v));
 
 /* ---------------- settings ---------------- */
 const DEF = {fs:19,font:'literata',lh:1.6,mw:36,pad:20,align:'left',para:'space',weight:'400',theme:matchMedia('(prefers-color-scheme: dark)').matches?'dark':'paper',bg:'#ffffff',ink:'#151515',dim:0,imgs:true,quotes:true,dropcap:true,hyph:true,hideAds:true,rate:1};
-const CDEF = {keys:'',model:'gemini-3.5-flash-lite',custom:'',par:4,saver:true,ocr:false,mode:'ai'};
+const CDEF = {keys:'',model:'gemini-3.5-flash-lite',custom:'',par:4,saver:true,ocr:false,mode:'ai',devocr:true,ocrLang:'eng'};
 const ld = (k,d) => { try { return {...d, ...JSON.parse(localStorage.getItem(k) || '{}')}; } catch { return {...d}; } };
 let S = ld('patrika.read', DEF), C = ld('patrika.conf', CDEF);
 const save = () => { try { localStorage.setItem('patrika.read', JSON.stringify(S)); localStorage.setItem('patrika.conf', JSON.stringify(C)); } catch {} };
@@ -343,9 +345,9 @@ function b64jpeg(cv, maxW, q){
 }
 
 /* ---------------- layout analysis ---------------- */
-function buildLines(items, vp){
-  const T = L.Util.transform, spans = [], seen = new Set();
-  for (const it of items) {
+function buildLines(items, vp, spansIn){
+  const T = L.Util.transform, spans = spansIn || [], seen = new Set();
+  if (!spansIn) for (const it of items) {
     if (!it.str || !it.str.trim()) continue;
     const m = T(vp.transform, it.transform);
     const fs = Math.hypot(m[2], m[3]); if (fs < 2.5) continue;
@@ -372,7 +374,7 @@ function buildLines(items, vp){
     for (const s of r.sp) {
       if (cur) {
         const gap = s.x0 - cur.x1, f = Math.max(cur.fs, s.fs);
-        if (gap > 3 * f || gap < -.6 * f || f / Math.min(cur.fs, s.fs) > 1.45 || (gap > .5 * f && gutter(ri, (cur.x1 + s.x0) / 2, f))) { lines.push(cur); cur = null; }
+        if (gap > 3 * f || gap < -.6 * f || f / Math.min(cur.fs, s.fs) > 1.45 || (gap > (spansIn ? .25 : .5) * f && gutter(ri, (cur.x1 + s.x0) / 2, f))) { lines.push(cur); cur = null; }
       }
       if (!cur) { cur = {x0:s.x0, x1:s.x1, y:s.y, t:s.s, fs:s.fs, fw:s.fs * s.s.length, n:s.s.length}; continue; }
       if (s.x0 - cur.x1 > .12 * s.fs && !/\s$/.test(cur.t) && !/^\s/.test(s.s)) cur.t += ' ';
@@ -450,6 +452,7 @@ function paras(blocks){
     const left = Math.min(...Ls.map(l => l.x0)), right = Math.max(...Ls.map(l => l.x1));
     const ind = i => i >= 0 && i < Ls.length && Ls.length > 1 && Ls[i].x0 - left > .8 * Ls[i].fs;
     Ls.forEach((l, i) => {
+      if (!l.t) return;
       let np = false;
       if (cur) np = i === 0 ? (prevShort && END.test(prevT)) || (ind(0) && !ind(1) && END.test(prevT))
                             : (ind(i) && !ind(i - 1) && !ind(i + 1)) || (prevShort && END.test(prevT));
@@ -473,6 +476,71 @@ function textBad(B){
   if (lat / n > .6 && n > 300) { const t = all.toLowerCase().match(/[a-z\u00e0-\u00ff]+/g) || []; if (t.length > 60 && t.filter(w => STOP.has(w)).length / t.length < .05) return true; }
   return false;
 }
+
+/* ---------------- on-device OCR (Tesseract) ---------------- */
+const TESS = window.TESS_BASE || 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/';
+let tessP = null, tessLang = '', ocrQ = Promise.resolve(), ocrProg = null;
+function tessWorker(){
+  const lang = C.ocrLang || 'eng';
+  if (tessP && tessLang === lang) return tessP;
+  const old = tessP; tessLang = lang;
+  tessP = (async () => {
+    if (old) { try { (await old).terminate(); } catch {} }
+    if (!window.Tesseract) await new Promise((res, rej) => { const sc = document.createElement('script'); sc.src = TESS + 'tesseract.min.js'; sc.onload = res; sc.onerror = () => rej(new Error('could not download the OCR engine')); document.head.appendChild(sc); });
+    return Tesseract.createWorker(lang, 1, {logger: m => { if (!ocrProg) return; if (m.status === 'recognizing text') ocrProg(`${Math.round((m.progress || 0) * 100)}%`); else if (/load|download|initializ/i.test(m.status || '')) ocrProg('setting up OCR (first time downloads ~10 MB)…'); }});
+  })();
+  tessP.catch(() => { tessP = null; });
+  return tessP;
+}
+function endOcr(){ if (tessP) { const p = tessP; tessP = null; p.then(w => w.terminate()).catch(() => {}); } }
+function ocrCanvas(cv, onProg){
+  if (window.TESS_MOCK) return window.TESS_MOCK(cv);
+  const job = ocrQ.then(async () => {
+    const w = await tessWorker(); ocrProg = onProg;
+    try { const r = await w.recognize(cv, {}, {tsv:true, text:false, blocks:false, hocr:false}); if (!r?.data?.tsv) throw new Error('OCR returned no word positions'); return r.data.tsv; }
+    finally { ocrProg = null; }
+  });
+  ocrQ = job.catch(() => {});
+  return job;
+}
+// Tesseract TSV (level page block par line word left top width height conf text) -> text lines in page units.
+// Tesseract's own lines are kept (they follow the columns); a line is only cut where there is a column-sized gap.
+function tsvLines(tsv, sc){
+  const lines = new Map();
+  for (const row of String(tsv).split('\n')) {
+    const c = row.split('\t'); if (c.length < 12 || c[0] !== '5') continue;
+    const conf = +c[10], t = (c[11] || '').trim(); if (!t || conf < 0) continue;
+    const key = c[2] + '.' + c[3] + '.' + c[4]; let Ln = lines.get(key); if (!Ln) lines.set(key, Ln = {blk:c[2], w:[]});
+    Ln.w.push({x:+c[6], y:+c[7], w:+c[8], h:+c[9], conf, t});
+  }
+  const blkH = new Map();
+  const med = a => a.slice().sort((p, q) => p - q)[a.length >> 1];
+  for (const Ln of lines.values()) { Ln.top = Math.min(...Ln.w.map(w => w.y)); Ln.bot = med(Ln.w.map(w => w.y + w.h)); Ln.h = med(Ln.w.map(w => w.h)); Ln.conf = Ln.w.reduce((a, w) => a + w.conf, 0) / Ln.w.length; if (!blkH.has(Ln.blk)) blkH.set(Ln.blk, []); blkH.get(Ln.blk).push(Ln.h); }
+  // body-text line height of the page: body lines all get one size, so short lines don't split off
+  const bodyHs = [...blkH.values()].filter(a => a.length >= 3).flat(); const M = bodyHs.length ? med(bodyHs) : 0;
+  const out = [];
+  for (const Ln of lines.values()) {
+    const txt = Ln.w.map(w => w.t).join(' '), al = (txt.match(/[\p{L}\p{M}\p{N}]/gu) || []).length;
+    if (Ln.conf < 30 || al < 3 || al / txt.length < .55) continue; // junk read from photos, rules, ornaments
+    const h = Ln.h, bh = med(blkH.get(Ln.blk)), hh = M && h > .65 * M && h < 1.35 * M ? M : bh;
+    const fs = Math.max(4, hh / sc * 1.25), y = Ln.bot / sc - .15 * fs;
+    let cur = null;
+    for (const w of Ln.w.slice().sort((p, q) => p.x - q.x)) {
+      const x0 = w.x / sc, x1 = (w.x + w.w) / sc;
+      if (cur && x0 - cur.x1 > 1.8 * fs) { out.push(cur); cur = null; }
+      if (!cur) cur = {x0, x1, y, fs, t:w.t}; else { cur.t += ' ' + w.t; cur.x1 = Math.max(cur.x1, x1); }
+    }
+    if (cur) out.push(cur);
+  }
+  for (const l of out) { l.top = l.y - l.fs * .8; l.bot = l.y + l.fs * .22; }
+  return out;
+}
+const NOTE = new Map();
+function jobNote(id, t){ if (t) NOTE.set(id, t); else NOTE.delete(id); jobStatus(); if (!$('#lib').hidden && Date.now() - libT > 1500) { libT = Date.now(); renderLib(); } }
+const OCR_NOTE = `
+
+OCR NOTE: this page is a scan or uses broken fonts, so the TEXT BLOCKS below were produced by OCR of the page image. They can contain recognition mistakes: wrong letters or digits (e.g. "SO" for "50"), words run together or split apart, stray characters, junk lines read from photos or ornaments. Order and label the blocks by id exactly as usual (keep "ocr":false) and leave out junk blocks.
+Then PROOFREAD every block against the image: add "fix":[["B7","ina","in a"],["B12","SO per cent","50 per cent"],["B5","broughtaset","government brought a set of bills that linked operation-"]] with one entry per mistake: [block id, the wrong text exactly as it appears in that block, the corrected text]. Fix wrong letters and digits, split run-together words, and RESTORE words or line parts the OCR left out (as in the third example: quote the OCR text next to the gap and give it back with the missing words added). List only real mistakes; never rewrite correct text.`;
 
 /* ---------------- quick (on-device) build ---------------- */
 function buildQuick(P){
@@ -567,6 +635,13 @@ const ROLES = new Set(['kicker','h','dek','by','p','sub','q','side','cap','img']
 const ALIAS = {headline:'h',title:'h',body:'p',text:'p',paragraph:'p',subhead:'sub',subheading:'sub',quote:'q',pullquote:'q',caption:'cap',byline:'by',sidebar:'side',standfirst:'dek',image:'img',photo:'img'};
 async function buildAI(js, P){
   const {B, crops, full, body} = P; const byId = new Map(B.map(b => [b.id, b])); const used = new Set(), usedI = new Set(); let bmp = null;
+  for (const f of (Array.isArray(js.fix) ? js.fix : [])) { // OCR proofreading
+    const [id, wrong, right] = Array.isArray(f) ? f : [f?.id, f?.wrong ?? f?.from, f?.right ?? f?.to];
+    const b = byId.get('B' + String(id ?? '').toUpperCase().replace(/^B/, '')); if (!b || !wrong || typeof right !== 'string' || wrong === right) continue;
+    const ln = b.lines.find(l => l.t.includes(wrong));
+    if (ln) ln.t = ln.t.replace(wrong, right);
+    else for (let i = 0; i + 1 < b.lines.length; i++) { const jn = b.lines[i].t + ' ' + b.lines[i + 1].t; if (jn.includes(wrong)) { b.lines[i].t = jn.replace(wrong, right); b.lines[i + 1].t = ''; break; } }
+  }
   const pieces = [];
   for (const pc of (Array.isArray(js.pieces) ? js.pieces : [])) {
     const blocks = [];
@@ -600,61 +675,69 @@ const exc = t => t.length > 150 ? t.slice(0, 100) + ' … ' + t.slice(-36) : t;
 /* ---------------- page pipeline ---------------- */
 async function processPage(pdf, n, mag){
   const page = await pdf.getPage(n);
+  let hiCv = null;
   try {
     const v1 = page.getViewport({scale:1}), W = v1.width, H = v1.height;
     const {cv, scale} = await renderPage(page, W > H ? 2000 : 1400);
     const [tc, ol] = await Promise.all([page.getTextContent(), page.getOperatorList()]);
-    const B = buildBlocks(buildLines(tc.items, v1)), I = findImages(ol, v1, W, H);
+    let B = buildBlocks(buildLines(tc.items, v1)), I = findImages(ol, v1, W, H);
+    let chars = B.reduce((s, b) => s + b.chars, 0);
+    const bad = textBad(B); // broken fonts: the PDF's own text is garbage, so the page must be read from the image
+    const scanned = chars < 60 && I.some(im => (im.x1 - im.x0) * (im.bot - im.top) > .5 * W * H);
+    const big = Math.max(W, H) > 1000; // newspaper broadsheet: needs more pixels to read small print
+    let ocrish = C.ocr || chars < 60 || bad, ocrd = false;
+    if (ocrish && C.devocr !== false && (bad || scanned || C.ocr)) { // read the page on the device with Tesseract
+      try {
+        jobNote(mag.id, `page ${n}: on-device OCR…`);
+        const hi = await renderPage(page, big ? (W > H ? 3600 : 2400) : 1800); hiCv = hi.cv;
+        const tsv = await ocrCanvas(hiCv, t => jobNote(mag.id, `page ${n}: on-device OCR ${t}`));
+        const lines = tsvLines(tsv, hi.scale);
+        if (lines.length >= 3) { B = buildBlocks(lines); chars = B.reduce((s, b) => s + b.chars, 0); ocrd = true; ocrish = false; I = I.filter(im => (im.x1 - im.x0) * (im.bot - im.top) < .8 * W * H); }
+      } catch (e) { console.warn('OCR', n, e); toast('On-device OCR unavailable (' + (e.message || e) + '); using Gemini to read the page', 4000); }
+      jobNote(mag.id, '');
+    }
     const body = B.length ? bodyFs(B) : 10;
     const order = xyOrder([...B, ...I], body);
     let bi = 0, ii = 0; for (const o of order) o.id = o.isImg ? 'I' + (++ii) : 'B' + (++bi);
     const crops = {};
     for (const im of I) crops[im.id] = await crop(cv, im.x0 * scale, im.top * scale, (im.x1 - im.x0) * scale, (im.bot - im.top) * scale);
     const P = {B, I, order, crops, W, H, body};
-    const chars = B.reduce((s, b) => s + b.chars, 0);
-    const bad = textBad(B); // broken fonts: the PDF's own text is garbage, so the page must be read from the image
-    const scanned = chars < 60 && I.some(im => (im.x1 - im.x0) * (im.bot - im.top) > .5 * W * H);
-    const rec = {k:pk(mag.id, n), n, pieces:[], ai:false};
+    const rec = {k:pk(mag.id, n), n, pieces:[], ai:false, ocr:ocrd};
     let wantAI = mag.mode === 'ai';
     if (wantAI && !chars && !I.length && !C.ocr) wantAI = false; // blank page
-    if (wantAI && C.saver && !C.ocr && !bad && !I.length && B.length && chars > 400) { // plain single-column text page: on-device order is reliable
+    if (wantAI && C.saver && !C.ocr && !bad && !ocrd && !I.length && B.length && chars > 400) { // plain single-column text page: on-device order is reliable
       const wid = Math.max(...B.map(b => b.x1 - b.x0)), main = B.reduce((m, b) => b.chars > m.chars ? b : m);
       if (B.every(b => Math.min(b.x1, main.x1) - Math.max(b.x0, main.x0) > .5 * Math.min(b.x1 - b.x0, wid)) && !B.some(b => b.fs > 1.4 * body)) wantAI = false;
     }
-    const ocrish = C.ocr || chars < 60 || bad;
-    // pages whose text can't be used: never show junk text — show the page picture instead
+    // pages whose text can't be used at all: never show junk text, show the page picture instead
     const pagePic = async note => { const c = await crop(cv, 0, 0, cv.width, cv.height, 1600); return [{kind:'other', cont:false, blocks:[{t:'img', ...c, cap:''}, {t:'cap', x:note}]}]; };
     if (!wantAI) {
-      rec.pieces = ocrish && (bad || scanned) ? await pagePic(mag.mode === 'ai' ? 'Original page.' : 'This page is scanned or uses broken fonts, so its text can only be read with AI reflow (library → Redo with AI).') : buildQuick(P);
-      cv.width = 0; return rec;
+      rec.pieces = ocrish && (bad || scanned) ? await pagePic(mag.mode === 'ai' ? 'Original page.' : 'This page is scanned or uses broken fonts. Turn on on-device OCR in settings, or use AI reflow, to read it.') : buildQuick(P);
+      return rec;
     }
-    const big = Math.max(W, H) > 1000; // newspaper broadsheet: needs more pixels to read small print
-    let parts;
-    if (ocrish) {
-      let hc = cv; if (big) { hc = (await renderPage(page, W > H ? 3600 : 2400)).cv; }
-      const half = Math.round(hc.height * .53), top = document.createElement('canvas'), bot = document.createElement('canvas');
-      const enc = c => { const d = c.toDataURL('image/jpeg', .85); return d.slice(d.indexOf(',') + 1); };
-      parts = [{inline_data:{mime_type:'image/jpeg', data:b64jpeg(cv, 1600, .82)}}];
-      if (big) {
-        top.width = bot.width = hc.width; top.height = half; bot.height = hc.height - (hc.height - half);
-        top.getContext('2d').drawImage(hc, 0, 0, hc.width, half, 0, 0, hc.width, half);
-        bot.getContext('2d').drawImage(hc, 0, hc.height - half, hc.width, half, 0, 0, hc.width, half);
-        parts.push({inline_data:{mime_type:'image/jpeg', data:enc(top)}}, {inline_data:{mime_type:'image/jpeg', data:enc(bot)}});
-        top.width = bot.width = 0; if (hc !== cv) hc.width = 0;
-      }
-    } else parts = [{inline_data:{mime_type:'image/jpeg', data:b64jpeg(cv, 1100, .72)}}];
+    const enc = (c, q) => { const d = c.toDataURL('image/jpeg', q); return d.slice(d.indexOf(',') + 1); };
+    let parts = [{inline_data:{mime_type:'image/jpeg', data:b64jpeg(cv, (ocrish || ocrd) ? 1600 : 1100, (ocrish || ocrd) ? .82 : .72)}}];
+    if ((ocrish || ocrd) && big) { // two sharp halves so Gemini can read (or proofread) the small print
+      if (!hiCv) hiCv = (await renderPage(page, W > H ? 3600 : 2400)).cv;
+      const half = Math.round(hiCv.height * .53);
+      for (const y of [0, hiCv.height - half]) { const c = document.createElement('canvas'); c.width = hiCv.width; c.height = half; c.getContext('2d').drawImage(hiCv, 0, y, hiCv.width, half, 0, 0, hiCv.width, half); parts.push({inline_data:{mime_type:'image/jpeg', data:enc(c, .85)}}); c.width = 0; }
+    }
+    if (hiCv) { hiCv.width = 0; hiCv = null; }
     P.full = await toBlob(cv, .86);
-    const list = ocrish ? `(omitted: ${bad ? "this PDF's text layer is garbled (broken fonts)" : 'the page has no text layer (scanned)'} — read everything from the image, set "ocr":true and give "text" for every item)` : (order.filter(o => !o.isImg).map(b => `${b.id} ${bx(b, W, H)} ${b.fs.toFixed(1)}pt ${b.lines.length}L | ${exc(b.text)}`).join('\n') || '(none)');
+    const list = ocrish ? `(omitted: ${bad ? "this PDF's text layer is garbled (broken fonts)" : 'the page has no text layer (scanned)'} — read everything from the image, set "ocr":true and give "text" for every item)`
+      : (order.filter(o => !o.isImg).map(b => `${b.id} ${bx(b, W, H)} ${b.fs.toFixed(1)}pt ${b.lines.length}L | ${ocrd ? b.text : exc(b.text)}`).join('\n') || '(none)');
     const ilist = I.map(i => `${i.id} ${bx(i, W, H)}`).join('\n') || '(none)';
-    const multi = parts.length > 1 ? `\n\nIMAGES: image 1 is the whole page (use it for layout; box_2d values refer to image 1). Images 2 and 3 are the TOP and BOTTOM halves of the same page at high resolution; they overlap a little, so never repeat text that appears in both. Read the words from images 2 and 3. Transcribe EVERY article on the page completely, word for word — do not summarise or skip any.` : '';
+    const multi = parts.length > 1 ? `\n\nIMAGES: image 1 is the whole page (use it for layout; box_2d values refer to image 1). Images 2 and 3 are the TOP and BOTTOM halves of the same page at high resolution; they overlap a little, so never repeat text that appears in both. Read small print from images 2 and 3.${ocrish ? ' Transcribe EVERY article on the page completely, word for word — do not summarise or skip any.' : ''}` : '';
     try {
-      const res = await gemini([...parts, {text:`${PROMPT}${multi}\n\nPAGE ${n}\nTEXT BLOCKS (id box size lines | excerpt):\n${list}\n\nPHOTOS:\n${ilist}`}], ocrish ? (big ? 32000 : 16000) : 4096);
+      const res = await gemini([...parts, {text:`${PROMPT}${multi}${ocrd ? OCR_NOTE : ''}\n\nPAGE ${n}\nTEXT BLOCKS (id box size lines | ${ocrd ? 'full OCR text' : 'excerpt'}):\n${list}\n\nPHOTOS:\n${ilist}`}], ocrish ? (big ? 32000 : 16000) : ocrd ? 12000 : 4096);
       rec.pieces = await buildAI(res.js, P); rec.ai = true; rec.tin = res.tin; rec.tout = res.tout;
       if (ocrish && !rec.pieces.some(p => p.blocks.some(b => b.t === 'p'))) { rec.pieces = [...rec.pieces, ...await pagePic('Gemini could not read the text on this page — here is the original. Library → "Retry AI on failed pages" tries again.')]; rec.fb = true; }
-    } catch (e) { if (e.fatal) throw e; console.warn('page', n, e); rec.pieces = ocrish ? await pagePic('Gemini was busy and could not read this page — here is the original. Library → "Retry AI on failed pages" tries again.') : buildQuick(P); rec.fb = true; }
-    cv.width = 0;
+    } catch (e) {
+      if (e.fatal) throw e; console.warn('page', n, e);
+      rec.pieces = ocrish ? await pagePic('Gemini was busy and could not read this page — here is the original. Library → "Retry AI on failed pages" tries again.') : buildQuick(P); rec.fb = true;
+    }
     return rec;
-  } finally { page.cleanup(); }
+  } finally { if (hiCv) hiCv.width = 0; page.cleanup(); }
 }
 
 /* ---------------- jobs ---------------- */
@@ -663,7 +746,7 @@ function enqueue(id){ if (Jobs.cur?.id === id || Jobs.q.includes(id)) return; Jo
 async function pump(){
   if (Jobs.cur || !Jobs.q.length) return; const ctl = {id:Jobs.q.shift(), stop:false}; Jobs.cur = ctl;
   try { await runJob(ctl); } catch (e) { console.error(e); toast(String(e.message || e)); }
-  Jobs.cur = null; if (!Jobs.q.length) unwake();
+  Jobs.cur = null; if (!Jobs.q.length) { unwake(); endOcr(); } NOTE.delete(ctl.id);
   if (R && R.mag.id === ctl.id) { const m = await DBX.get('mags', ctl.id); if (m) R.mag = m; const was = R.arts.length; assemble(); if (!was || R.arts.length !== was) show(R.idx, $('#pane').scrollTop, true); }
   renderLib(); jobStatus(); pump();
 }
@@ -712,7 +795,7 @@ async function renderLib(){
     return `<div class="mag" data-id="${esc(m.id)}">
       <button class="cv" data-a="read" aria-label="Read" style="${url ? `background-image:url('${url}')` : ''}"></button>
       <div><h3>${esc(m.title)}</h3>
-      <div class="meta">${tot} pages · ${m.mode === 'ai' ? 'AI reflow' : 'Quick'}${pct < 100 ? ` · ${pct}%${run ? ' converting…' : m.paused ? ' paused' : ''}` : ''}${m.tin ? ` · ${Math.round((m.tin + m.tout) / 1000)}k tokens${cost}` : ''}${m.fb ? ` · ${m.fb} page${m.fb > 1 ? 's' : ''} fell back to Quick` : ''}</div>
+      <div class="meta">${tot} pages · ${m.mode === 'ai' ? 'AI reflow' : 'Quick'}${pct < 100 ? ` · ${pct}%${run ? ' converting…' + (NOTE.get(m.id) ? ' ' + esc(NOTE.get(m.id)) : '') : m.paused ? ' paused' : ''}` : ''}${m.tin ? ` · ${Math.round((m.tin + m.tout) / 1000)}k tokens${cost}` : ''}${m.fb ? ` · ${m.fb} page${m.fb > 1 ? 's' : ''} fell back to Quick` : ''}</div>
       ${pct < 100 ? `<div class="bar"><i style="width:${pct}%"></i></div>` : ''}
       ${m.err ? `<div class="err">${esc(m.err)}</div>` : ''}
       <div class="acts"><button class="btn pri" data-a="read">${m.pos ? 'Continue' : 'Read'}</button>
@@ -785,7 +868,7 @@ drop.addEventListener('drop', e => startImport(e.dataTransfer.files[0]));
 /* ---------------- app settings ---------------- */
 function openApp(){
   $('#cKeys').value = C.keys; $('#cModel').value = C.model; $('#cCustom').value = C.custom; $('#cPar').value = C.par; $('#cParO').textContent = C.par;
-  $('#cSaver').checked = C.saver; $('#cOcr').checked = C.ocr; $('#cCustomW').hidden = C.model !== 'custom';
+  $('#cSaver').checked = C.saver; $('#cOcr').checked = C.ocr; $('#cDev').checked = C.devocr !== false; $('#cOl').value = C.ocrLang || 'eng'; $('#cCustomW').hidden = C.model !== 'custom';
   sheet('#shApp');
   navigator.storage?.estimate?.().then(e => { $('#cStore').textContent = `Storage used on this device: ${(e.usage / 1048576).toFixed(0)} MB of ${(e.quota / 1048576 / 1024).toFixed(1)} GB available.`; }).catch(() => {});
 }
@@ -796,6 +879,8 @@ $('#cCustom').oninput = e => { C.custom = e.target.value; save(); };
 $('#cPar').oninput = e => { C.par = +e.target.value; $('#cParO').textContent = C.par; save(); };
 $('#cSaver').onchange = e => { C.saver = e.target.checked; save(); };
 $('#cOcr').onchange = e => { C.ocr = e.target.checked; save(); };
+$('#cDev').onchange = e => { C.devocr = e.target.checked; save(); };
+$('#cOl').onchange = e => { C.ocrLang = e.target.value; save(); };
 $('#cDone').onclick = closeSheet;
 
 /* ---------------- reader ---------------- */
@@ -882,7 +967,7 @@ function show(i, scroll = 0, keep){
 }
 function updateCount(){ if (!R) return; $('#cnt').textContent = R.arts.length ? `${R.idx + 1} / ${R.arts.length}${R.upto !== Infinity ? '+' : ''}` : ''; prog(); }
 function prog(){ const p = $('#pane'); const m = p.scrollHeight - p.clientHeight; $('#prog').style.width = (m > 0 ? 100 * p.scrollTop / m : 0) + '%'; }
-function jobStatus(){ const el = $('#jobst'); if (!R) return; const run = Jobs.cur?.id === R.mag.id; const tot = R.mag.to - R.mag.from + 1; el.textContent = run ? `Converting ${R.mag.done || 0}/${tot}` : (R.mag.done || 0) < tot ? (R.mag.err ? 'Paused — see library' : 'Paused') : ''; }
+function jobStatus(){ const el = $('#jobst'); if (!R) return; const run = Jobs.cur?.id === R.mag.id; const tot = R.mag.to - R.mag.from + 1; el.textContent = run ? `Converting ${R.mag.done || 0}/${tot}${NOTE.get(R.mag.id) ? ' · ' + NOTE.get(R.mag.id) : ''}` : (R.mag.done || 0) < tot ? (R.mag.err ? 'Paused — see library' : 'Paused') : ''; }
 let posT = 0; function savePos(){ if (!R || !R.arts[R.idx]) return; const v = {a:R.arts[R.idx].id, s:$('#pane').scrollTop}; try { localStorage.setItem('patrika.pos.' + R.mag.id, JSON.stringify(v)); } catch {} if (!R.mag.pos) { R.mag.pos = 1; DBX.get('mags', R.mag.id).then(m => { if (m) { m.pos = 1; DBX.put('mags', m); } }); } }
 function go(dir){
   if (!R) return; const j = R.idx + dir; const pane = $('#pane');
@@ -994,7 +1079,7 @@ if (new URLSearchParams(location.search).has('share')) {
   try { const c = await caches.open('patrika-share'); const r = await c.match('shared.pdf'); history.replaceState(null, '', location.pathname);
     if (r) { const name = decodeURIComponent(r.headers.get('x-name') || 'magazine.pdf'); const b = await r.blob(); await c.delete('shared.pdf'); startImport(new File([b], name, {type:'application/pdf'})); } } catch {}
 }
-window.__patrika = {DBX, Jobs, get R(){ return R; }, dbg:{lib, openPdf, buildLines, buildBlocks, findImages, xyOrder, bodyFs, buildQuick, textBad}};
+window.__patrika = {DBX, Jobs, get R(){ return R; }, dbg:{lib, openPdf, buildLines, buildBlocks, findImages, xyOrder, bodyFs, buildQuick, textBad, tsvLines}};
 }
 </script>
 </body>

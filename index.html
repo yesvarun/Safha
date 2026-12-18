@@ -148,6 +148,29 @@ svg.i{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.9;stro
 #toast{position:fixed;left:50%;bottom:calc(var(--sb) + 56px);transform:translate(-50%,20px);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:12px;font-size:14px;opacity:0;transition:.25s;z-index:60;max-width:90vw;pointer-events:none}
 #toast.on{opacity:1;transform:translate(-50%,0)}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+/* Kosh dictionary: long-press a word in an article */
+.kchip{position:fixed;z-index:45;display:flex;align-items:center;gap:6px;min-height:40px;padding:0 15px;border:0;border-radius:999px;background:#2F5D50;color:#fff;font:600 14px system-ui,sans-serif;box-shadow:0 6px 20px #0004}
+.kchip svg{width:16px;height:16px}
+.art .kw{text-decoration:underline dotted color-mix(in srgb,#3d7a69 70%,var(--ink)) 2px;text-underline-offset:3px;cursor:pointer}
+.def .dhead{display:flex;align-items:center;gap:10px;margin:4px 0 2px}
+.def .dhead h3{font:700 26px/1.2 var(--font);margin:0;flex:1;overflow-wrap:anywhere}
+.def .spk{flex:none;width:42px;height:42px;border-radius:999px;border:1px solid var(--line);background:var(--card);font-size:17px}
+.def .trans{display:flex;flex-direction:column;gap:4px;background:var(--card);border-radius:12px;padding:10px 12px;margin:10px 0;font-size:17px}
+.def .trans b{font:600 12px system-ui,sans-serif;color:var(--muted);margin-right:8px}
+.def .trans a{text-decoration:none;font-size:14px}
+.def .ctx{background:var(--card);border-left:3px solid #3d7a69;padding:8px 10px;border-radius:6px;font:italic 14.5px/1.45 var(--font);margin:12px 0}
+.def .pos{font:600 12px system-ui,sans-serif;text-transform:uppercase;letter-spacing:.06em;color:color-mix(in srgb,#2F5D50 65%,var(--ink));margin:14px 0 4px}
+.def ol{margin:0;padding-left:22px;font:16px/1.5 var(--font)}
+.def li{margin:4px 0}
+.def .ex{color:var(--muted);font-style:italic}
+.def .syn,.def .rel{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px}
+.def .syn span{border:1px solid var(--line);border-radius:999px;padding:2px 9px;font-size:13px}
+.def .rel b{font:600 12px system-ui,sans-serif;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;margin-right:4px}
+.def .relw{border:1px solid var(--line);background:none;border-radius:999px;padding:4px 11px;font-size:13.5px}
+.def .src{font-size:11.5px;color:var(--muted);margin-top:10px}
+.def .acts a.btn{text-decoration:none;color:inherit}
+.def .btn.kosh{background:#2F5D50;border-color:#2F5D50;color:#fff;font-weight:600}
+.def .hint{font-size:13px;color:var(--muted)}
 </style>
 </head>
 <body>
@@ -227,6 +250,8 @@ svg.i{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.9;stro
 
 <section class="sheet" id="shAsk"><div class="grab"></div><h2><span id="askT"></span></h2><p id="askM" style="margin:0;color:var(--muted)"></p>
   <div class="acts"><button class="btn" id="askNo">Cancel</button><button class="btn pri" id="askYes">OK</button></div></section>
+
+<section class="sheet def" id="shDef" aria-label="Kosh dictionary"><div class="grab"></div><div id="defBody"></div></section>
 
 <div id="toast" role="status"></div>
 
@@ -868,7 +893,7 @@ function show(i, scroll = 0, keep){
     pane.innerHTML = `<div class="empty">${run ? `<div class="spin"></div><p>Converting the first pages…<br><small>Articles appear here as soon as they're ready.</small></p>` : `<p>No articles yet.${R.mag.err ? '<br>' + esc(R.mag.err) : ''}</p>`}</div>`;
     R.idx = 0; updateCount(); return;
   }
-  R.idx = clamp(i, 0, R.arts.length - 1); pane.innerHTML = renderArt(R.arts[R.idx], R.idx); pane.scrollTop = scroll; updateCount(); savePos();
+  R.idx = clamp(i, 0, R.arts.length - 1); pane.innerHTML = renderArt(R.arts[R.idx], R.idx); markSaved(); hideChip(); pane.scrollTop = scroll; updateCount(); savePos();
 }
 function updateCount(){ if (!R) return; $('#cnt').textContent = R.arts.length ? `${R.idx + 1} / ${R.arts.length}${R.upto !== Infinity ? '+' : ''}` : ''; prog(); }
 function prog(){ const p = $('#pane'); const m = p.scrollHeight - p.clientHeight; $('#prog').style.width = (m > 0 ? 100 * p.scrollTop / m : 0) + '%'; }
@@ -890,6 +915,7 @@ function go(dir){
   pane.addEventListener('scroll', () => { const t = pane.scrollTop; if (t - last > 10 && t > 90) document.body.classList.add('hideui'); else if (last - t > 14) document.body.classList.remove('hideui'); last = t; prog(); clearTimeout(posT); posT = setTimeout(savePos, 400); }, {passive:true});
   pane.addEventListener('click', e => {
     if (moved) return; const g = e.target.closest('[data-go]'); if (g) { go(1); return; }
+    const kw = e.target.closest('.kw'); if (kw && !getSelection().toString()) { openDefine(kw.textContent, sentenceOf(kw.closest('p,h2,h3,blockquote,.dek')?.textContent || '', kw.textContent)); return; }
     const im = e.target.closest('figure img'); if (im) { openImg(im.src); return; }
     if (getSelection().toString()) return; document.body.classList.toggle('hideui');
   });
@@ -973,6 +999,186 @@ $('#rSpeak').onclick = () => {
     u.rate = S.rate; u.onend = next; u.onerror = () => setTimeout(next, 50); speechSynthesis.speak(u); };
   next(); toast('Reading aloud — tap the speaker to stop');
 };
+
+/* ---------------- Kosh dictionary (long-press a word in an article) ---------------- */
+// Same lookup as the Kosh app: offline WordNet (Kosh's dict/ files) first, then Wiktionary,
+// dictionaryapi.dev, Datamuse and a Hindi/Punjabi hint. Every looked-up word is saved to the
+// Kosh word list with the sentence it came from; on yesvarun.github.io that list IS Kosh's list.
+const KOSH = window.KOSH_BASE || 'https://yesvarun.github.io/kosh/';
+const KOSH_SHARED = location.origin === new URL(KOSH).origin;
+const KW = 'kosh_words_v1', KT = 'kosh_translations_v1';
+const IS_LATIN = w => /^[A-Za-z][A-Za-z’'-]*$/.test(w), IS_INDIC = w => /[\u0900-\u097F\u0A00-\u0A7F]/.test(w);
+function koshWords(){ try { return JSON.parse(localStorage.getItem(KW) || '[]'); } catch { return []; } }
+function koshPut(list){ try { localStorage.setItem(KW, JSON.stringify(list)); return true; } catch { return false; } }
+const shards = {};
+async function koshShard(l){
+  if (l in shards) return shards[l];
+  const url = KOSH + 'dict/' + l + '.json'; let r = null;
+  try { const c = await caches.open('patrika-kosh'); r = await c.match(url); if (!r) { r = await fetch(url); if (r.ok) await c.put(url, r.clone()); } } catch { try { r = await fetch(url); } catch {} }
+  try { return shards[l] = r && r.ok ? await r.json() : null; } catch { return shards[l] = null; }
+}
+function lemmas(w){ const l = w.toLowerCase().replace(/[’']s$/, ''); const c = [l];
+  if (l.endsWith('ies')) c.push(l.slice(0, -3) + 'y'); if (l.endsWith('es')) c.push(l.slice(0, -2)); if (l.endsWith('s')) c.push(l.slice(0, -1));
+  if (l.endsWith('ied')) c.push(l.slice(0, -3) + 'y'); if (l.endsWith('ed')) { c.push(l.slice(0, -2)); c.push(l.slice(0, -1)); if (/(.)\1ed$/.test(l)) c.push(l.slice(0, -3)); }
+  if (l.endsWith('ing')) { c.push(l.slice(0, -3)); c.push(l.slice(0, -3) + 'e'); if (/(.)\1ing$/.test(l)) c.push(l.slice(0, -4)); }
+  if (l.endsWith('ily')) c.push(l.slice(0, -3) + 'y'); if (l.endsWith('ly')) c.push(l.slice(0, -2));
+  return [...new Set(c)]; }
+function sentenceOf(text, word){
+  text = (text || '').replace(/\s+/g, ' ').trim(); if (!text) return '';
+  const ss = text.match(/[^.!?।]+[.!?।]+["”’)]*|[^.!?।]+$/g) || [text];
+  const lw = word.toLowerCase(); return (ss.find(x => x.toLowerCase().includes(lw)) || text).trim().slice(0, 600);
+}
+const strip = s => { const d = document.createElement('div'); d.innerHTML = String(s || ''); return (d.textContent || '').replace(/\s+/g, ' ').trim(); };
+async function lookupOffline(word){ for (const k of lemmas(word)) { const sh = await koshShard(/[a-z]/.test(k[0]) ? k[0] : '_'); if (sh && sh[k] && sh[k].length) return {word:k, phonetic:'', audio:'', meanings:sh[k], source:'WordNet (offline)'}; } return null; }
+async function fetchWikt(word){
+  try { const r = await fetch('https://en.wiktionary.org/api/rest_v1/page/definition/' + encodeURIComponent(word.toLowerCase())); if (!r.ok) return null;
+    const ms = ((await r.json()).en || []).slice(0, 8).map(m => ({partOfSpeech:m.partOfSpeech || '', synonyms:[], definitions:(m.definitions || []).slice(0, 6).map(x => ({definition:strip(x.definition), example:x.parsedExamples?.length ? strip(x.parsedExamples[0].example) : (x.examples?.length ? strip(x.examples[0]) : '')})).filter(x => x.definition)})).filter(m => m.definitions.length);
+    return ms.length ? {word, phonetic:'', audio:'', meanings:ms} : null; } catch { return null; }
+}
+async function fetchDict(word){
+  try { const r = await fetch('https://api.dictionaryapi.dev/api/v2/entries/en/' + encodeURIComponent(word)); if (!r.ok) return null; const e = (await r.json())[0];
+    let audio = '', accent = '', ph = '', phGb = '';
+    for (const p of e.phonetics || []) { const s = p.audio || ''; const gb = /-gb|_gb|\/uk\//i.test(s); if (s) { if (gb && accent !== 'British') { audio = s; accent = 'British'; } else if (!audio) { audio = s; accent = /-us|_us/i.test(s) ? 'American' : ''; } } if (p.text) { if (gb && !phGb) phGb = p.text; if (!ph) ph = p.text; } }
+    return {word:e.word, phonetic:phGb || e.phonetic || ph, audio, audioAccent:accent, meanings:(e.meanings || []).map(m => ({partOfSpeech:m.partOfSpeech, definitions:(m.definitions || []).slice(0, 4).map(d => ({definition:d.definition, example:d.example || ''})), synonyms:(m.synonyms || []).slice(0, 6)}))}; } catch { return null; }
+}
+async function fetchMuse(word){
+  const q = p => fetch('https://api.datamuse.com/words?max=8&' + p + '=' + encodeURIComponent(word)).then(r => r.ok ? r.json() : []).then(l => l.map(x => x.word)).catch(() => []);
+  const ipa = fetch('https://api.datamuse.com/words?sp=' + encodeURIComponent(word) + '&qe=sp&md=rs&ipa=1&max=1').then(r => r.ok ? r.json() : []).then(l => { const o = {}; if (l.length) { o.syllables = l[0].numSyllables; (l[0].tags || []).forEach(t => { if (t.startsWith('pron:')) o.phonetic = '/' + t.slice(5) + '/'; }); } return o; }).catch(() => ({}));
+  const [syn, ant, rel, ip] = await Promise.all([q('rel_syn'), q('rel_ant'), q('rel_trg'), ipa]);
+  return {related:{synonyms:syn, antonyms:ant, related:rel}, ipa:ip};
+}
+async function translate(text, from, to){
+  try { const d = await fetch('https://api.mymemory.translated.net/get?q=' + encodeURIComponent(text) + '&langpair=' + from + '|' + to).then(r => r.ok ? r.json() : null);
+    const x = (d?.responseData?.translatedText || '').trim(); return !x || /MYMEMORY WARNING|QUERY LENGTH LIMIT|INVALID|NO QUERY/i.test(x) || x.toLowerCase() === text.toLowerCase() ? '' : x; } catch { return ''; }
+}
+async function fetchTrans(word){   // cache shared with Kosh: a word is never translated twice
+  const key = word.trim().toLowerCase(); let cache = {}; try { cache = JSON.parse(localStorage.getItem(KT)) || {}; } catch {}
+  if (cache[key]) return cache[key];
+  const [hi, pa] = await Promise.all([translate(key, 'en', 'hi'), translate(key, 'en', 'pa')]); const out = {hi, pa};
+  if (hi || pa) { cache[key] = out; try { localStorage.setItem(KT, JSON.stringify(cache)); } catch {} }
+  return out;
+}
+function mergeEntry(base, wk, dc, word){
+  let e = null;
+  if (wk) e = {...wk, source:'Wiktionary'};
+  if (dc) { if (!e) e = {...dc, source:'dictionaryapi.dev'}; else { e.phonetic = e.phonetic || dc.phonetic; e.audio = dc.audio; e.audioAccent = dc.audioAccent; const have = new Set(e.meanings.map(m => (m.partOfSpeech || '').toLowerCase())); dc.meanings.forEach(m => { if (!have.has((m.partOfSpeech || '').toLowerCase())) e.meanings.push(m); }); e.source = 'Wiktionary + dictionaryapi.dev'; } }
+  if (!e && base) e = {...base};
+  if (e && base && e !== base && !e.meanings.length) e.meanings = base.meanings;
+  if (e) e.word = e.word || word;
+  return e;
+}
+const artFrom = () => R && R.arts[R.idx] ? `${R.arts[R.idx].title} — ${R.mag.title}` : '';
+function koshLink(word, ctx){ const q = new URLSearchParams({text:word}); if (ctx) q.set('context', ctx); const f = artFrom(); if (f) q.set('from', f); return KOSH + 'index.html?' + q; }
+function saveToKosh(entry, ctx){
+  const list = koshWords(); const id = 'en:' + entry.word.toLowerCase();
+  let w = list.find(x => x.id === id);
+  if (!w) { w = {id, word:entry.word, lang:'en', phonetic:'', audio:'', audioAccent:'', syllables:null, meanings:[], related:null, source:'', translations:null, savedAt:Date.now(), box:1, nextReview:Date.now(), lastReviewed:null, contexts:[]}; list.push(w); }
+  if (entry.meanings?.length && (!w.meanings?.length || /Wiktionary|dictionaryapi/.test(entry.source || ''))) { w.meanings = entry.meanings; w.source = entry.source || w.source; }
+  for (const k of ['phonetic', 'audio', 'audioAccent', 'syllables']) if (entry[k]) w[k] = entry[k];
+  if (entry.related) w.related = entry.related;
+  if (entry.translations && (entry.translations.hi || entry.translations.pa)) w.translations = entry.translations;
+  if (ctx) { w.contexts = w.contexts || []; if (!w.contexts.some(x => (x.text || '').toLowerCase() === ctx.toLowerCase())) w.contexts.unshift({text:ctx, from:artFrom(), url:'', at:Date.now()}); w.contexts = w.contexts.slice(0, 5); }
+  return koshPut(list);
+}
+let britishVoice = null;
+function pickVoice(){ const v = window.speechSynthesis?.getVoices() || []; return britishVoice = v.find(x => /^en[-_]GB$/i.test(x.lang)) || v.find(x => /UK English|British/i.test(x.name)) || null; }
+if ('speechSynthesis' in window) { pickVoice(); speechSynthesis.addEventListener?.('voiceschanged', pickVoice); }
+function speakIt(text, lang){ try { stopTTS(); speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(text); u.lang = lang || 'en-GB'; if (!lang) { const v = britishVoice || pickVoice(); if (v) u.voice = v; } u.rate = .9; speechSynthesis.speak(u); } catch {} }
+
+function defHtml(e, word, ctx, st){
+  const chips = (label, l) => l?.length ? `<div class="rel"><b>${label}</b>${l.slice(0, 8).map(x => `<button class="relw" data-w="${esc(x)}">${esc(x)}</button>`).join('')}</div>` : '';
+  const tr = e?.translations, w = e ? e.word : word;
+  return `<div class="dhead"><h3>${esc(w)}</h3><button class="spk" data-k="speak" aria-label="Pronounce">🔊</button></div>
+    <div class="hint">${[e?.phonetic, e?.syllables ? e.syllables + ' syllable' + (e.syllables > 1 ? 's' : '') : '', e?.audio ? `<a href="#" data-k="audio" style="color:var(--accent)">▶ ${esc(e.audioAccent || 'recording')}</a>` : ''].filter(Boolean).join(' · ')}</div>
+    ${tr && (tr.hi || tr.pa) ? `<div class="trans">${tr.hi ? `<span><b>हिन्दी</b>${esc(tr.hi)} <a href="#" data-k="say" data-t="${esc(tr.hi)}" data-l="hi-IN">🔊</a></span>` : ''}${tr.pa ? `<span><b>ਪੰਜਾਬੀ</b>${esc(tr.pa)} <a href="#" data-k="say" data-t="${esc(tr.pa)}" data-l="pa-IN">🔊</a></span>` : ''}<div class="src">Machine translation — a hint, not a definition</div></div>` : (st.trans ? '<p class="hint">Translating to Hindi / Punjabi…</p>' : '')}
+    ${ctx ? `<div class="ctx">${esc(ctx)}</div>` : ''}
+    ${e?.meanings?.length ? e.meanings.slice(0, 8).map(m => `<div class="pos">${esc(m.partOfSpeech || '')}</div><ol>${(m.definitions || []).slice(0, 6).map(d => `<li>${esc(d.definition)}${d.example ? `<div class="ex">“${esc(d.example)}”</div>` : ''}</li>`).join('')}</ol>${m.synonyms?.length ? `<div class="syn">${m.synonyms.slice(0, 8).map(x => `<span>${esc(x)}</span>`).join('')}</div>` : ''}`).join('') : (st.online ? '<p class="hint">Looking up…</p>' : '<p class="hint">No definition found' + (navigator.onLine === false ? ' offline — connect once so Kosh\'s offline dictionary downloads.' : '.') + '</p>')}
+    ${e?.related ? chips('Synonyms', e.related.synonyms) + chips('Opposites', e.related.antonyms) + chips('Goes with', e.related.related) : ''}
+    ${st.online && e?.meanings?.length ? '<p class="hint">Getting more from Wiktionary…</p>' : ''}
+    <div class="acts" style="justify-content:flex-start;align-items:center">
+      ${st.saved ? `<span class="hint">✓ Saved${KOSH_SHARED ? ' in Kosh' : ' to your words'}</span>${st.wasIn ? '' : '<button class="btn" data-k="undo">Undo</button>'}` : ''}
+      <a class="btn ${st.saved && KOSH_SHARED ? '' : 'kosh'}" href="${esc(koshLink(w, ctx))}" target="_blank" rel="noopener">Open in Kosh</a>
+      <button class="btn" data-k="copy">Copy</button>
+    </div>
+    ${e?.source ? `<div class="src">${esc(e.source)}</div>` : ''}`;
+}
+let defWord = '', defSeq = 0;
+async function openDefine(word, ctx){
+  word = (word || '').trim().replace(/^[^\p{L}]+|[^\p{L}\p{M}’'-]+$/gu, ''); if (!word) return;
+  hideChip(); try { getSelection().removeAllRanges(); } catch {}
+  const seq = ++defSeq, body = $('#defBody'); defWord = word; sheet('#shDef'); body.scrollTop = 0; $('#shDef').scrollTop = 0;
+  const live = () => seq === defSeq && openSheet === $('#shDef');
+  if (IS_INDIC(word)) {   // Hindi / Punjabi word: English meaning as a hint
+    const from = /[\u0A00-\u0A7F]/.test(word) ? 'pa' : 'hi';
+    body.innerHTML = `<div class="dhead"><h3>${esc(word)}</h3><button class="spk" data-k="say" data-t="${esc(word)}" data-l="${from}-IN" aria-label="Pronounce">🔊</button></div>${ctx ? `<div class="ctx">${esc(ctx)}</div>` : ''}<p class="hint">Translating…</p>`;
+    const en = await translate(word, from, 'en'); if (!live()) return;
+    body.querySelector('p.hint').outerHTML = en ? `<div class="trans"><span><b>English</b>${esc(en)}</span><div class="src">Machine translation — a hint, not a definition</div></div><div class="acts" style="justify-content:flex-start"><a class="btn kosh" href="${esc(koshLink(word, ctx))}" target="_blank" rel="noopener">Open in Kosh</a></div>` : '<p class="hint">No translation found' + (navigator.onLine === false ? ' — you are offline.' : '.') + '</p>';
+    return;
+  }
+  const st = {online:navigator.onLine !== false, trans:navigator.onLine !== false, saved:false, wasIn:false};
+  let e = null;
+  const paint = () => { if (live()) { const sh = $('#shDef'), y = sh.scrollTop; body.innerHTML = defHtml(e, word, ctx, st); sh.scrollTop = y; } };
+  const store = () => { const en = e || {word:lemmas(word)[0], meanings:[], source:''}; st.saved = saveToKosh(en, ctx); };
+  body.innerHTML = defHtml(null, word, ctx, st);
+  const base = await lookupOffline(word); e = base; const key = base?.word || lemmas(word)[0];
+  st.wasIn = koshWords().some(x => x.id === 'en:' + key); store(); paint(); markSaved();
+  if (!st.online) return;
+  const transP = fetchTrans(key).then(t => { st.trans = false; if (e) e.translations = t; else e = {word:key, meanings:[], translations:t}; store(); paint(); });
+  const [wk, dc, mu] = await Promise.all([fetchWikt(key), fetchDict(key), fetchMuse(key)]);
+  let m = mergeEntry(base, wk, dc, key) || base;
+  if (m) { m.related = mu.related; if (!m.phonetic && mu.ipa.phonetic) m.phonetic = mu.ipa.phonetic; if (mu.ipa.syllables) m.syllables = mu.ipa.syllables; if (e?.translations) m.translations = e.translations; e = m; }
+  st.online = false; store(); paint(); await transP;
+}
+$('#shDef').addEventListener('click', ev => {
+  const t = ev.target.closest('[data-k],[data-w]'); if (!t) return;
+  const word = $('#defBody h3')?.textContent || defWord, k = t.dataset.k;
+  if (t.dataset.w) { openDefine(t.dataset.w, ''); return; }
+  ev.preventDefault();
+  if (k === 'speak') speakIt(word);
+  else if (k === 'say') speakIt(t.dataset.t, t.dataset.l);
+  else if (k === 'audio') { const w = koshWords().find(x => x.id === 'en:' + word.toLowerCase()); if (w?.audio) new Audio(w.audio).play().catch(() => speakIt(word)); else speakIt(word); }
+  else if (k === 'undo') { koshPut(koshWords().filter(x => x.id !== 'en:' + word.toLowerCase())); t.previousElementSibling.textContent = 'Removed'; t.remove(); markSaved(); }
+  else if (k === 'copy') { const w = koshWords().find(x => x.id === 'en:' + word.toLowerCase()); const txt = w?.meanings?.length ? `${word}: ${w.meanings.map(m => m.definitions[0]?.definition).filter(Boolean).join('; ')}` : word; navigator.clipboard?.writeText(txt).then(() => toast('Copied'), () => toast('Could not copy')); }
+});
+// saved words get a dotted underline; tap one to see it again
+function markSaved(){
+  const art = $('#pane .art'); if (!art) return;
+  art.querySelectorAll('span.kw').forEach(s => s.replaceWith(s.textContent)); art.normalize();
+  const ws = koshWords().filter(w => (w.lang || 'en') === 'en' && /^[a-z][a-z'-]{2,}$/i.test(w.word)).map(w => w.word.toLowerCase()).slice(-800);
+  if (!ws.length) return;
+  const re = new RegExp(`(^|[^A-Za-z])(${ws.map(w => w.replace(/[-']/g, '\\$&')).join('|')})(?=[^A-Za-z]|$)`, 'gi');
+  const tw = document.createTreeWalker(art, NodeFilter.SHOW_TEXT, {acceptNode: n => n.parentElement.closest('p,h2,h3,blockquote,.dek') && !n.parentElement.closest('figcaption,.by,.endnav') ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT});
+  const nodes = []; while (tw.nextNode()) nodes.push(tw.currentNode);
+  for (const n of nodes) { const t = n.nodeValue; re.lastIndex = 0; if (!re.test(t)) continue; re.lastIndex = 0;
+    const f = document.createDocumentFragment(); let last = 0, m;
+    while ((m = re.exec(t))) { const s0 = m.index + m[1].length; f.append(t.slice(last, s0)); const sp = document.createElement('span'); sp.className = 'kw'; sp.textContent = m[2]; f.append(sp); last = s0 + m[2].length; }
+    f.append(t.slice(last)); n.replaceWith(f); }
+}
+// long-press a word → "Kosh" chip
+const chip = document.createElement('button'); chip.className = 'kchip'; chip.hidden = true; chip.type = 'button';
+chip.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/><path d="M4 19.5V21h16"/></svg>Kosh';
+document.body.appendChild(chip);
+let chipCtx = null, chipT = 0;
+function hideChip(){ chip.hidden = true; }
+document.addEventListener('selectionchange', () => {
+  clearTimeout(chipT);
+  chipT = setTimeout(() => {
+    const sel = getSelection(); if (!sel || sel.isCollapsed || !sel.rangeCount || $('#reader').hidden) return hideChip();
+    const txt = String(sel).trim(); if (!txt || txt.length > 40 || txt.split(/\s+/).length > 3 || !/\p{L}/u.test(txt)) return hideChip();
+    const node = sel.anchorNode && (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement);
+    const host = node?.closest('#pane .art p, #pane .art h1, #pane .art h2, #pane .art h3, #pane .art blockquote, #pane .art figcaption'); if (!host) return hideChip();
+    const word = txt.split(/\s+/)[0]; chipCtx = {word, ctx:sentenceOf(host.textContent || '', word.replace(/[^\p{L}\p{M}’'-]/gu, ''))};
+    const r = sel.getRangeAt(0).getBoundingClientRect();
+    chip.style.left = clamp(r.left + r.width / 2 - 45, 8, innerWidth - 110) + 'px';
+    chip.style.top = Math.min(innerHeight - 70, r.bottom + 16) + 'px';   // below the word, clear of the phone's Copy/Share bar
+    chip.hidden = false;
+  }, 250);
+});
+chip.addEventListener('mousedown', e => e.preventDefault());
+chip.addEventListener('click', () => { if (chipCtx) openDefine(chipCtx.word, chipCtx.ctx); });
+$('#pane').addEventListener('scroll', () => { if (!chip.hidden && !String(getSelection()).trim()) hideChip(); }, {passive:true});
+// opening Patrika (web) after saving words in Kosh: refresh underlines
+addEventListener('storage', e => { if (e.key === KW && R) markSaved(); });
 
 /* ---------------- boot ---------------- */
 apply();
